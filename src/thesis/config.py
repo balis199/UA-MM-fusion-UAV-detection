@@ -1,3 +1,12 @@
+"""Run configuration dataclass (data + model settings), dataset-agnostic.
+
+Not wired to `config/default.json` yet: nothing loads the json and the
+`data_name` defaults disagree (dataclass "boxes" vs json "visible"). The
+Anti-UAV dataloader path does not use `Config` at all (it passes kwargs to
+`AntiUAVFrames` directly). Decide json vs kwargs-only before wiring more CLIs
+to `Config` (TODO.md item 3).
+"""
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +23,7 @@ class Config:
     output_dir: Path = OUTPUT_DIR
 
     # Data
+    # leftover from the removed template toy dataset (data/boxes); unused, see module docstring
     data_name: str = "boxes"
     data_split: str = "train"
     data_frac: float = 1.0

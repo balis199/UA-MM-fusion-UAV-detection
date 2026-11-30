@@ -1,3 +1,9 @@
+"""Generic sqlite helpers (save/load a DataFrame as a table), shared across datasets.
+
+This is the index pattern every dataset pipeline uses: preprocess -> sqlite
+index (index.db) -> torch Dataset over the index (see thesis.utils.dataset).
+"""
+
 import sqlite3
 from pathlib import Path
 from typing import Literal

@@ -1,3 +1,5 @@
+"""Generic git helper, shared across datasets: commit hash, "dirty-" prefixed on changes."""
+
 import subprocess
 from pathlib import Path
 

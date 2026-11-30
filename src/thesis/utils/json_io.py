@@ -1,3 +1,5 @@
+"""Generic JSON save/load helpers, shared across datasets."""
+
 import json
 from pathlib import Path
 

@@ -1,13 +1,13 @@
-"""Image transforms and YOLO box post-processing.
+"""Dataset-agnostic image transforms and YOLO box post-processing (shared across datasets).
 
 This module is the sample for writing custom torchvision v2 transforms: subclass
 `torchvision.transforms.v2.Transform`, set `_transformed_types`, and implement
 `transform(inpt, params)`.
 
-- `TRANSFORM_DEFAULT`: default image transform used by the datasets (ToImage ->
-  Resize 224x224 -> float32 scaled).
+- `TRANSFORM_DEFAULT`: default image transform used by the dataset classes
+  (currently `antiuav.dataset.AntiUAVFrames`; ToImage -> Resize 224x224 -> float32 scaled).
 - `NMSYoloBoxes`: post-processes raw YOLO output ([B, N, 85]) into NMS-filtered boxes
-  prefixed with the batch index (used by `antiuav/extract.py`).
+  prefixed with the batch index (currently used by `antiuav/extract.py`).
 """
 
 from typing import Any

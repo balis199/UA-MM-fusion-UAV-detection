@@ -6,6 +6,7 @@ Project structure adapted from am00ma/thesis-template.
 
 ## Current status
 
+- **Anti-UAV is paused for now; MMAUD is next** (supervisor decision after the alignment analysis below): dataset imports + exploration come first (TODO.md item 2). Everything Anti-UAV-specific is annotated as such; see "Generic vs dataset-specific" below the repository layout.
 - **Data pipeline is done**: the Anti-UAV RGB-T videos are cut up into per-frame PNGs (`data/Anti-UAV-RGBT/processed/`) and indexed into a SQLite database (`index.db`) that maps every frame to its ground-truth box, drone-presence flag and adverse-condition tags.
 - **A PyTorch dataloader now exists**: `src/thesis/antiuav/dataset.py` (`AntiUAVFrames`) joins the `frames_rgb` / `frames_thermal` index tables on `(sequence, frame_id)` and yields aligned RGB-T frame-pair samples (images, per-modality GT boxes, drone flag, condition one-hots). `scripts/antiuav/manual_dataloader.py` iterates batches of it as a manual smoke test (the shared `make_dataloader(...)` factory for new code is planned next, TODO.md item 1).
 - **Modality alignment was explored and ruled out**: the RGB and IR ground-truth boxes themselves disagree, so pixel-level alignment of the two streams is not feasible to rely on. Current direction is **unaligned fusion**; "disagreement uncertainty" cannot be separated from GT disagreement, so it is not very explorable.
@@ -15,6 +16,8 @@ Project structure adapted from am00ma/thesis-template.
 
 ```
 ├── TODO.md                             # prioritized next steps (## Next, then ## Later)
+├── DATALOADER.md                       # Anti-UAV-specific data-side training plan (companion to OVERVIEW.md)
+├── OVERVIEW.md                         # Anti-UAV-specific model/head/loss training plan (companion to DATALOADER.md)
 ├── config/default.json                 # default run configuration (not loaded into Config yet; see TODO.md)
 ├── model_weights/                      # model checkpoints (untracked)
 │   └── edtc_yolov5s.pt                 #   YOLOv5s DetectionModel weights (~16 MB)
@@ -54,6 +57,12 @@ Project structure adapted from am00ma/thesis-template.
         ├── dataset.py                  # AntiUAVFrames: torch Dataset of aligned RGB-T frame pairs over index.db
         └── extract.py                  # feature-extraction loop over AntiUAVFrames (work in progress)
 ```
+
+### Generic vs dataset-specific
+
+- Generic, shared by all datasets: `src/thesis/paths.py`, `config.py`, `transforms.py`, `models.py`, `eval.py`, `metrics.py`, `src/thesis/utils/`, the planned `src/thesis/dataloader.py` (`make_dataloader`, TODO.md item 1) and `scripts/serve_datasette.py`.
+- Dataset-specific, in per-dataset folders named after the dataset: `src/thesis/antiuav/`, `scripts/antiuav/`, `notebooks/antiuav/`, `data/Anti-UAV-RGBT/` and the Anti-UAV-specific plan docs `DATALOADER.md` / `OVERVIEW.md`.
+- A new dataset (next: MMAUD, TODO.md item 2) gets its own `src/thesis/<dataset>/`, `scripts/<dataset>/`, `notebooks/<dataset>/` folders plus a dataset-root constant in `src/thesis/paths.py` (e.g. `MMAUD_DATA_DIR`); it reuses the generic modules above and follows the same pipeline shape (preprocess -> sqlite index -> torch Dataset over the index with views).
 
 ## Setup
 
@@ -176,7 +185,7 @@ train_v = fm.with_transform(train_transform)  # swap transforms on a copy
 
 ## Configuration
 
-The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/name/split/frac/seed/batch size and the model (`yolov5s` with pretrained weights, or `unet`). `config/default.json` mirrors these but is **not loaded by any code yet**; wiring it up (or dropping it) is TODO.md item 2. The dataloader path does not use `Config`: it takes its kwargs directly on `AntiUAVFrames`.
+The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/name/split/frac/seed/batch size and the model (`yolov5s` with pretrained weights, or `unet`). `config/default.json` mirrors these but is **not loaded by any code yet**; wiring it up (or dropping it) is TODO.md item 3. The dataloader path does not use `Config`: it takes its kwargs directly on `AntiUAVFrames`.
 
 ## Notes / known quirks
 
