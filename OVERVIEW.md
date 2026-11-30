@@ -8,7 +8,7 @@ loss. Data flow recap: `antiuav/preprocess.py` -> `antiuav/index.py` ->
 > Anti-UAV-specific plan. The model/head/loss decisions below are made for the
 > Anti-UAV RGB-T data (single uav class + bg, adverse-condition false positives,
 > thermal-first from `model_weights/edtc_yolov5s.pt`). Reusable for other datasets
-> (next: MMAUD, TODO.md item 2): the torch.hub loading pattern (`autoshape=False`
+> (next: MMAUD, TODO.md items 1-5): the torch.hub loading pattern (`autoshape=False`
 > when training) and the det + gaussian head idea. Anti-UAV-specific decisions to
 > revisit per dataset: `nc=2`, the bg-positive loss rule and the thermal-first
 > baseline.
@@ -89,7 +89,7 @@ replaces the box/cls terms with the det + Gaussian NLL + bg-positive logic above
 ## Planned file layout
 
 ```
-src/thesis/dataloader.py        make_dataloader(...) factory (TODO.md item 1)
+src/thesis/dataloader.py        make_dataloader(...) factory (TODO.md item 6)
 src/thesis/transforms.py        + TRANSFORM_TRAIN / TRANSFORM_VAL, NMSYoloBoxes tweak
 src/thesis/antiuav/yolo.py      AntiUAVYoloFrames (YOLO-format targets per sample)
                                 + yolo_collate(modality) -> images, targets [N,6], meta

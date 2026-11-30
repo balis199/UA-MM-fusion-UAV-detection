@@ -15,7 +15,7 @@ so they align 1:1) and yields one sample per RGB-T frame pair:
 Samples are plain dicts, so the default collate of torch.utils.data.DataLoader
 batches them (tensors are stacked, strings become lists, ints become tensors).
 Build the loader at the call site, e.g. DataLoader(dataset, batch_size=32); a shared
-make_dataloader(...) factory is planned for all new code (TODO.md item 1).
+make_dataloader(...) factory is planned for all new code (TODO.md item 6).
 The full index table stays available as dataset.df.
 
 Sub-dataset views: `view(conditions=..., how="any"|"all", drone_only=...,

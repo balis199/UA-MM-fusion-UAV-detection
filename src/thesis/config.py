@@ -4,7 +4,7 @@ Not wired to `config/default.json` yet: nothing loads the json and the
 `data_name` defaults disagree (dataclass "boxes" vs json "visible"). The
 Anti-UAV dataloader path does not use `Config` at all (it passes kwargs to
 `AntiUAVFrames` directly). Decide json vs kwargs-only before wiring more CLIs
-to `Config` (TODO.md item 3).
+to `Config` (TODO.md item 7).
 """
 
 from dataclasses import dataclass

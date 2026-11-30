@@ -3,7 +3,7 @@
 This runner hand-rolls the torch DataLoader (batch_size/shuffle/num_workers) and
 iterates a few batches, printing a summary. It is intentionally manual and stays as
 is: once the shared `make_dataloader(...)` factory exists (src/thesis/dataloader.py,
-TODO.md item 1), use that in all new code instead of hand-rolling DataLoader(...) calls.
+TODO.md item 6), use that in all new code instead of hand-rolling DataLoader(...) calls.
 
 The sqlite index must exist already: build it with "uv run python scripts/antiuav/sqlite_index.py".
 

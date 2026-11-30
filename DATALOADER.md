@@ -7,7 +7,7 @@ loader/collate only batch them.
 > Anti-UAV-specific plan. Everything below is written for the Anti-UAV RGB-T
 > dataset (`AntiUAVFrames`, the `frames_rgb`/`frames_thermal` index tables, at most
 > one drone per frame, the 10 adverse-condition tags). Reusable for other datasets
-> (next: MMAUD, TODO.md item 2): the sqlite index -> `DataFrameDataset` -> `view()`
+> (next: MMAUD, TODO.md items 1-5): the sqlite index -> `DataFrameDataset` -> `view()`
 > pattern, the planned shared `make_dataloader(...)` factory, and the "dataset yields
 > normalized YOLO targets" design. Anti-UAV-specific: the fixed `[5]` target shape,
 > the condition columns and the measured data facts below.
@@ -75,7 +75,7 @@ tensors.
      with `drone_exists==1` (batch index prepended), keeps `conditions` `[B,10]`
      and `drone_exists` `[B]`, drops path/sequence strings. Returns a dict with
      `images`, `targets`, and the kept meta.
-3. `src/thesis/dataloader.py` (TODO.md item 1): shared `make_dataloader(...)`
+3. `src/thesis/dataloader.py` (TODO.md item 6): shared `make_dataloader(...)`
    factory, used by all new code (existing scripts keep their hand-rolled
    `DataLoader(...)` calls). Signature: dataset, batch_size, shuffle,
    num_workers, collate_fn=None, pin_memory (auto: on when cuda), persistent_workers,
@@ -105,7 +105,7 @@ tensors.
 - Iterate 5 batches through the yolo collate and assert: targets within [0,1],
   batch indices correct, target row count == `drone_exists.sum()`, and on a few
   samples `target_rgb` matches `box_rgb` normalized by `rgb_size`; draw one
-  batch with boxes (feeds the plotting util, TODO.md item 4).
+  batch with boxes (feeds the plotting util, TODO.md item 8).
 - Short 1-epoch run: training loss decreases.
 
 ## Defaults / assumptions
