@@ -6,7 +6,7 @@ Project structure adapted from am00ma/thesis-template.
 
 ## Current status
 
-- **Anti-UAV is paused for now; MMAUD is next** (supervisor decision after the alignment analysis below): dataset imports + exploration come first (TODO.md items 1-3). Everything Anti-UAV-specific is annotated as such; see "Generic vs dataset-specific" below the repository layout.
+- **Anti-UAV is paused for now; MMAUD is next** (supervisor decision after the alignment analysis below): dataset import + exploration come first; the full MMAUD pipeline (import -> sqlite index -> torch Dataset -> dataloader) is TODO.md ## MMAUD, items 1-5. Everything Anti-UAV-specific is annotated as such; see "Generic vs dataset-specific" below the repository layout.
 - **Data pipeline is done**: the Anti-UAV RGB-T videos are cut up into per-frame PNGs (`data/Anti-UAV-RGBT/processed/`) and indexed into a SQLite database (`index.db`) that maps every frame to its ground-truth box, drone-presence flag and adverse-condition tags.
 - **A PyTorch dataloader now exists**: `src/thesis/antiuav/dataset.py` (`AntiUAVFrames`) joins the `frames_rgb` / `frames_thermal` index tables on `(sequence, frame_id)` and yields aligned RGB-T frame-pair samples (images, per-modality GT boxes, drone flag, condition one-hots). `scripts/antiuav/manual_dataloader.py` iterates batches of it as a manual smoke test (the shared `make_dataloader(...)` factory for new code is planned next, TODO.md item 6).
 - **Modality alignment was explored and ruled out**: the RGB and IR ground-truth boxes themselves disagree, so pixel-level alignment of the two streams is not feasible to rely on. Current direction is **unaligned fusion**; "disagreement uncertainty" cannot be separated from GT disagreement, so it is not very explorable.
@@ -28,6 +28,7 @@ Project structure adapted from am00ma/thesis-template.
 │   ├── index.db                        # SQLite index: tables [frames_rgb], [frames_thermal], [sequences]
 │   ├── datasette-metadata.yml          # canned queries for the datasette UI
 │   └── framecut.py                     # original dataset video->jpg helper (not used by the pipeline)
+├── data/MMAUD/                         # next dataset root, from Hugging Face (TODO.md items 1-2; not present yet)
 ├── experiments/ logs/                  # reserved for run outputs (kept via .gitkeep, contents gitignored)
 ├── notebooks/
 │   └── antiuav/                        # Anti-UAV exploration (jupyter/marimo)
@@ -182,6 +183,18 @@ train_v = fm.with_transform(train_transform)  # swap transforms on a copy
   ```
 
 - `antiuav/predict_thermal_edtc.ipynb` - first thermal-frame predictions with `model_weights/edtc_yolov5s.pt`.
+
+## Dataset: MMAUD (next)
+
+MMAUD is the active dataset (Anti-UAV is paused, see "Current status"). The raw data is
+not in the repo yet: a `scripts/mmaud/download.py` runner (TODO.md item 1) will import
+it from Hugging Face into `data/MMAUD/` (`MMAUD_DATA_DIR`, to be added in
+`src/thesis/paths.py`; this adds `huggingface_hub` to the dependencies). From there it
+follows the same pipeline shape as Anti-UAV (sqlite index -> torch Dataset over the
+index with views), in `src/thesis/mmaud/`, `scripts/mmaud/` and `notebooks/mmaud/`.
+Exploration comes first (`notebooks/mmaud/`, TODO.md item 3): visualise all modalities
+and the ground truth and check the creators' preprocessing and augmentation notes
+before building the index. See TODO.md ## MMAUD (items 1-5).
 
 ## Configuration
 
