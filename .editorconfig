@@ -1,0 +1,8 @@
+# Editor-side counterpart of .gitattributes: CRLF working files, LF notebooks.
+root = true
+
+[*]
+end_of_line = crlf
+
+[*.ipynb]
+end_of_line = lf

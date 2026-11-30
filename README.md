@@ -28,7 +28,7 @@ Project structure adapted from am00ma/thesis-template.
 │   ├── index.db                        # SQLite index: tables [frames_rgb], [frames_thermal], [sequences]
 │   ├── datasette-metadata.yml          # canned queries for the datasette UI
 │   └── framecut.py                     # original dataset video->jpg helper (not used by the pipeline)
-├── data/MMAUD/                         # next dataset root, from Hugging Face (TODO.md items 1-2; not present yet)
+├── data/MMAUD/                         # dataset root, from Hugging Face (demo slice via notebooks/mmaud/demo.ipynb; full import runner is TODO.md item 1)
 ├── experiments/ logs/                  # reserved for run outputs (kept via .gitkeep, contents gitignored)
 ├── notebooks/
 │   └── antiuav/                        # Anti-UAV exploration (jupyter/marimo)
@@ -37,6 +37,8 @@ Project structure adapted from am00ma/thesis-template.
 │       ├── check_alignment_interactive.py   # marimo app: global transforms (reg/radial/fisheye/+wh), IoU & AP on test
 │       ├── check_alignment_per_sequence.py  # marimo app: per-sequence fits with outlier handling (none/mad/ransac)
 │       └── predict_thermal_edtc.ipynb  # first thermal predictions with edtc_yolov5s.pt
+│   └── mmaud/                          # MMAUD exploration (jupyter)
+│       └── demo.ipynb                  # pull a tiny all-modalities MMAUD slice from Hugging Face into data/MMAUD/ and display it
 ├── scripts/
 │   ├── serve_datasette.py              # generic: serve any dataset's index.db in datasette (defaults to Anti-UAV)
 │   └── antiuav/                        # Anti-UAV CLI runners
@@ -76,7 +78,7 @@ uv sync        # creates .venv, installs the `thesis` package (editable, src lay
 The distribution is named `ua-mm-fusion-uav-detection`, but the import package stays `thesis` (`src/thesis`) via `[tool.uv.build-backend] module-name = "thesis"` in `pyproject.toml`.
 
 Runtime dependencies (what `src/thesis` actually imports): torch, torchvision, opencv-python, numpy, pandas, Pillow, tqdm.
-The dev group adds the notebook/exploration tooling: jupyter, ipykernel, marimo, matplotlib, scikit-learn, distinctipy, pyyaml, datasette + datasette-render-image-tags, and ruff (lint/format, line-length 100, configured in `pyproject.toml`).
+The dev group adds the notebook/exploration tooling: jupyter, ipykernel, marimo, matplotlib, scikit-learn, distinctipy, huggingface-hub (MMAUD import), pyyaml, datasette + datasette-render-image-tags, and ruff (lint/format, line-length 100, configured in `pyproject.toml`).
 `.vscode/settings.json` enables ruff format-on-save. Ruff is configured in `pyproject.toml` (line-length 100); `notebooks/` is excluded from `ruff check`/`ruff format` runs (the editor still formats notebooks on save).
 
 ## Quick reference
@@ -187,9 +189,13 @@ train_v = fm.with_transform(train_transform)  # swap transforms on a copy
 ## Dataset: MMAUD (next)
 
 MMAUD is the active dataset (Anti-UAV is paused, see "Current status"). The raw data is
-not in the repo yet: a `scripts/mmaud/download.py` runner (TODO.md item 1) will import
-it from Hugging Face into `data/MMAUD/` (`MMAUD_DATA_DIR`, to be added in
-`src/thesis/paths.py`; this adds `huggingface_hub` to the dependencies). From there it
+not in the repo (`/data` is gitignored). `notebooks/mmaud/demo.ipynb` already pulls a
+tiny time-aligned slice showing all modalities (stereo image, both LiDARs, radar, Leica
+ground truth, audio prefix; ~7 MB) from
+[Yuan-Shenghai/MMAUD](https://huggingface.co/datasets/Yuan-Shenghai/MMAUD) on Hugging
+Face into `data/MMAUD/` (`MMAUD_DATA_DIR` in `src/thesis/paths.py`) via `huggingface_hub`
+(a dev dependency for now). The full import runner, `scripts/mmaud/download.py` (TODO.md
+item 1), comes next. From there it
 follows the same pipeline shape as Anti-UAV (sqlite index -> torch Dataset over the
 index with views), in `src/thesis/mmaud/`, `scripts/mmaud/` and `notebooks/mmaud/`.
 Exploration comes first (`notebooks/mmaud/`, TODO.md item 3): visualise all modalities
@@ -206,6 +212,7 @@ The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/na
 - `src/thesis/eval.py` and `metrics.py` are placeholders for the upcoming evaluation; `experiments/` and `logs/` are reserved for run outputs (contents gitignored).
 - No console script is installed: run the CLIs directly, e.g. `uv run python scripts/antiuav/manual_dataloader.py --split val`. (Distribution name: `ua-mm-fusion-uav-detection`; import package: `thesis`.)
 - `data/`, `outputs/`, `model_weights/`, `experiments/*`, `logs/*`, `.venv/`, `uv.lock` and caches are gitignored; only code, config, docs and notebooks are tracked.
+- Line endings are pinned in `.gitattributes` (git: LF in the repo, CRLF in the working tree) and `.editorconfig` (editor: same, LF for `*.ipynb`). Tools that rewrite whole files (e.g. `uv add`, `sed -i`) emit LF; git converts back to CRLF on the next checkout, so don't "fix" a file to CRLF by hand.
 
 ## Branches
 

@@ -1,0 +1,5 @@
+# Line endings: git stores LF in the repo (all blobs are normalized to LF);
+# the working tree uses CRLF, matching core.autocrlf=true on Windows.
+# Notebooks are written LF by jupyter/marimo, so they stay LF in the working tree.
+* text=auto eol=crlf
+*.ipynb text eol=lf
