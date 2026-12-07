@@ -5,12 +5,17 @@ dataset-root constant per dataset (ANTI_UAV_DATA_DIR, MMAUD_DATA_DIR). All
 directory constants are anchored at REPO_ROOT, so they resolve correctly
 regardless of the working directory the
 code (notebook, script, ...) is launched from. Never hardcode paths elsewhere.
+Dataset roots can be redirected with an environment variable of the same name
+(e.g. MMAUD_DATA_DIR=E:\\MMAUD) MMAUD_DATA_DIR defaults to the external disk D:\\MMAUD when that directory
+exists, else the repo-local data/MMAUD (with a warning).
 
 The sqlite index stores frame paths relative to the dataset root, with Windows
 separators if the index was built on Windows. `join()` accepts both separator
 styles on any host OS, so callers never hand-roll `.replace("\\", "/")`.
 """
 
+import os
+import warnings
 from pathlib import Path, PureWindowsPath
 
 # repo root (UA-MM-fusion-UAV-detection), two levels above this file
@@ -22,8 +27,33 @@ CONFIG_DIR = REPO_ROOT / "config"
 MODEL_WEIGHTS_DIR = REPO_ROOT / "model_weights"
 # Anti-UAV RGB-T dataset root (paused for now, see README "Current status")
 ANTI_UAV_DATA_DIR = DATA_DIR / "Anti-UAV-RGBT"
-# MMAUD dataset root (active dataset; imported from Hugging Face into data/MMAUD)
-MMAUD_DATA_DIR = DATA_DIR / "MMAUD"
+
+
+# MMAUD dataset root (active dataset; imported from Hugging Face). Too big for
+# the repo drive, so it defaults to the external disk D:\MMAUD when that
+# directory exists, else the repo-local data/MMAUD (with a warning). The
+# MMAUD_DATA_DIR environment variable overrides both, e.g. MMAUD_DATA_DIR=E:\MMAUD
+MMAUD_EXTERNAL_DATA_DIR = Path("D:/MMAUD")
+
+
+def _mmaud_data_dir() -> Path:
+    r"""Resolve the MMAUD root: env var, else D:\MMAUD if it exists, else repo-local."""
+    env = os.environ.get("MMAUD_DATA_DIR")
+    if env:
+        return Path(env).expanduser()
+    if MMAUD_EXTERNAL_DATA_DIR.is_dir():
+        return MMAUD_EXTERNAL_DATA_DIR
+    fallback = DATA_DIR / "MMAUD"
+    warnings.warn(
+        f"MMAUD_DATA_DIR is not set and {MMAUD_EXTERNAL_DATA_DIR} does not exist; "
+        f"falling back to the repo-local {fallback}. Set MMAUD_DATA_DIR or run "
+        "scripts/mmaud/download.py to import the full dataset.",
+        stacklevel=2,
+    )
+    return fallback
+
+
+MMAUD_DATA_DIR = _mmaud_data_dir()
 
 
 def join(root: Path | str, relative: str | Path) -> Path:

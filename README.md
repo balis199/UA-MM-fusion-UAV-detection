@@ -28,7 +28,7 @@ Project structure adapted from am00ma/thesis-template.
 │   ├── index.db                        # SQLite index: tables [frames_rgb], [frames_thermal], [sequences]
 │   ├── datasette-metadata.yml          # canned queries for the datasette UI
 │   └── framecut.py                     # original dataset video->jpg helper (not used by the pipeline)
-├── data/MMAUD/                         # dataset root, from Hugging Face (demo slice via notebooks/mmaud/demo.ipynb; full import runner is TODO.md item 1)
+├── data/MMAUD/                         # dataset root, from Hugging Face (full import: scripts/mmaud/download.py). Too big for the repo drive: defaults to D:\MMAUD on the external disk (see "MMAUD")
 ├── experiments/ logs/                  # reserved for run outputs (kept via .gitkeep, contents gitignored)
 ├── notebooks/
 │   └── antiuav/                        # Anti-UAV exploration (jupyter/marimo)
@@ -193,9 +193,9 @@ not in the repo (`/data` is gitignored). `notebooks/mmaud/demo.ipynb` already pu
 tiny time-aligned slice showing all modalities (stereo image, both LiDARs, radar, Leica
 ground truth, audio prefix; ~7 MB) from
 [Yuan-Shenghai/MMAUD](https://huggingface.co/datasets/Yuan-Shenghai/MMAUD) on Hugging
-Face into `data/MMAUD/` (`MMAUD_DATA_DIR` in `src/thesis/paths.py`) via `huggingface_hub`
-(a dev dependency for now). The full import runner, `scripts/mmaud/download.py` (TODO.md
-item 1), comes next. From there it
+Face into `data/MMAUD/` (`MMAUD_DATA_DIR` in `src/thesis/paths.py`; defaults to `D:\MMAUD` on the external disk, falling back to `data/MMAUD/` in the repo, overridable via the `MMAUD_DATA_DIR` environment variable) via `huggingface_hub`.
+Import the full dataset (all 83k+ files, all sequences and modalities) with
+`uv run python scripts/mmaud/download.py` (TODO.md item 1). From there it
 follows the same pipeline shape as Anti-UAV (sqlite index -> torch Dataset over the
 index with views), in `src/thesis/mmaud/`, `scripts/mmaud/` and `notebooks/mmaud/`.
 Exploration comes first (`notebooks/mmaud/`, TODO.md item 3): visualise all modalities

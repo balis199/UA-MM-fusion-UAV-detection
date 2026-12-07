@@ -10,7 +10,9 @@ Anti-UAV, in dataset-specific folders: `src/thesis/mmaud/`, `scripts/mmaud/`,
 
 1. **Import infra for MMAUD through Hugging Face**: add `huggingface_hub` to the
    dependencies and a `scripts/mmaud/download.py` runner that pulls the dataset into
-   `MMAUD_DATA_DIR`.
+   `MMAUD_DATA_DIR`. Done: `huggingface-hub` is a main dependency and
+   `scripts/mmaud/download.py` snapshots `Yuan-Shenghai/MMAUD` into `MMAUD_DATA_DIR`
+   (defaults to `D:\MMAUD` on the external disk, repo-local `data/MMAUD` as fallback).
 2. **Sqlite database for MMAUD** (like Anti-UAV: `src/thesis/antiuav/preprocess.py` ->
    `src/thesis/antiuav/index.py` -> `scripts/antiuav/sqlite_index.py`): the matching
    `src/thesis/mmaud/` modules and a `scripts/mmaud/sqlite_index.py` runner, with the
@@ -18,6 +20,9 @@ Anti-UAV, in dataset-specific folders: `src/thesis/mmaud/`, `scripts/mmaud/`,
 3. **Analyse MMAUD data**: notebooks in `notebooks/mmaud/` to visualise all
    modalities and the ground truth; look at the preprocessing steps the creators
    mention and at potential augmentation.
+   - Rosbag replayer with sequence selector: to watch all sequences with all
+     data streams, probably using `rosbags` and `rerun-sdk` (a `scripts/mmaud/`
+     runner).
 4. **Torch dataset for MMAUD**: `src/thesis/mmaud/dataset.py` over the sqlite index,
    same shape as `src/thesis/antiuav/dataset.py` (dict samples, views).
 5. **Torch dataloader for MMAUD**: a `scripts/mmaud/` runner on the shared
