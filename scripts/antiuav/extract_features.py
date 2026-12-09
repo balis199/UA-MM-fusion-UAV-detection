@@ -6,8 +6,8 @@ with NMSYoloBoxes and saves the features to an npz under --output-dir. Details i
 thesis.antiuav.extract.extract_features.
 
 Example:
-    python scripts/antiuav/extract_features.py --split train --modality rgb --batch-size 32
-    python scripts/antiuav/extract_features.py --modality thermal --weights model_weights/edtc_yolov5s.pt
+    uv run python scripts/antiuav/extract_features.py --split train --modality rgb --batch-size 32
+    uv run python scripts/antiuav/extract_features.py --modality thermal --weights model_weights/edtc_yolov5s.pt
 """
 
 from __future__ import annotations

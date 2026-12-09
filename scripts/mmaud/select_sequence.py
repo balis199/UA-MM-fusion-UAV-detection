@@ -18,7 +18,14 @@ from __future__ import annotations
 
 import argparse
 
-from thesis.mmaud.data import get_sequence, list_sequences, mmaud_files, set_sequence
+from thesis.mmaud.data import (
+    disk_sequences,
+    get_sequence,
+    list_sequences,
+    mmaud_files,
+    set_sequence,
+)
+from thesis.paths import MMAUD_DATA_DIR
 
 
 def main() -> None:
@@ -46,10 +53,22 @@ def main() -> None:
 
     if args.list:
         selected = get_sequence()
-        print("available sequences:")
+        disk = set(disk_sequences())
+        print(
+            "available sequences (* = selected, disk-ok = sensor bag complete on disk, hf-only = needs download):"
+        )
         for seq in list_sequences():
-            mark = "*" if seq == selected else " "
-            print(f" {mark} {seq}")
+            marks = []
+            if seq == selected:
+                marks.append("*selected")
+            marks.append("disk-ok" if seq in disk else "hf-only")
+            print(f"  {seq:10s} {' '.join(marks)}")
+        if not disk:
+            print(
+                f"\nLOUD: no complete sensor bags on disk under MMAUD_DATA_DIR ({MMAUD_DATA_DIR}).\n"
+                "Connect D:\\MMAUD or run scripts/mmaud/download.py for full bags; for small subsets\n"
+                "of one sequence into the repo-local root instead: scripts/mmaud/fetch_sequence.py --sequence SEQ"
+            )
 
     if args.files is not None:
         seq = get_sequence()

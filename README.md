@@ -29,7 +29,7 @@ Project structure adapted from am00ma/thesis-template.
 │   ├── datasette-metadata.yml          # canned queries for the datasette UI
 │   └── framecut.py                     # original dataset video->jpg helper (not used by the pipeline)
 ├── data/MMAUD/                         # dataset root, from Hugging Face (full import: scripts/mmaud/download.py). Too big for the repo drive: defaults to D:\MMAUD on the external disk (see "MMAUD")
-├── experiments/ logs/                  # reserved for run outputs (kept via .gitkeep, contents gitignored)
+├── experiments/ logs/                  # reserved for run outputs (not gitignored; an accidental commit would track them)
 ├── notebooks/
 │   └── antiuav/                        # Anti-UAV exploration (jupyter/marimo)
 │       ├── check.ipynb                 # sanity check: show one RGB/IR frame + GT box per modality
@@ -48,7 +48,8 @@ Project structure adapted from am00ma/thesis-template.
 │       └── extract_features.py         # CLI wrapper: feature extraction over a split (AntiUAVFrames + model)
 │   └── mmaud/                          # MMAUD CLI runners
 │       ├── download.py                 # full dataset import from Hugging Face into MMAUD_DATA_DIR
-│       ├── select_sequence.py          # CLI: set/show/clear the selected sequence (see src/thesis/mmaud/data.py)
+│       ├── fetch_sequence.py           # CLI: fetch one sequence's small files into MMAUD_DATA_DIR (repo-local fallback)
+│       ├── select_sequence.py          # CLI: set/show/clear the selected sequence + disk-ok/hf-only markers
 │       └── disk_speed.py              # disk throughput measurement for the MMAUD import
 └── src/thesis/
     ├── paths.py                        # repo path constants (DATA_DIR, OUTPUT_DIR, ANTI_UAV_DATA_DIR, ...)
@@ -195,7 +196,7 @@ train_v = fm.with_transform(train_transform)  # swap transforms on a copy
 ## Dataset: MMAUD (next)
 
 MMAUD is the active dataset (Anti-UAV is paused, see "Current status"). The raw data is
-not in the repo (`/data` is gitignored). `notebooks/mmaud/demo.ipynb` already pulls a
+not in the repo (`/data` is gitignored). `notebooks/mmaud/check.ipynb` already pulls a
 tiny time-aligned slice showing all modalities (stereo image, both LiDARs, radar, Leica
 ground truth, audio prefix; ~7 MB) from
 [Yuan-Shenghai/MMAUD](https://huggingface.co/datasets/Yuan-Shenghai/MMAUD) on Hugging
@@ -232,10 +233,20 @@ the active sequence to `selected_sequence.json` under `MMAUD_DATA_DIR` (read bac
 `thesis.paths.join` like any other dataset file; `get_sequence()` in
 `src/thesis/mmaud/data.py`). `mmaud_files()` and downstream runners (e.g. the rosbag
 replayer, TODO.md item 2) apply it and only show that sequence instead of all
-sequences; no selection means all sequences. Tests of scripts and notebooks must pass
-in both data-access modes: with `MMAUD_DATA_DIR` populated on disk, and with files
-fetched on the fly from Hugging Face (tiny fixture files or a mocked
+sequences; no selection (or `sequence=ALL`) means all sequences. Tests of scripts and
+notebooks must pass in both data-access modes: with `MMAUD_DATA_DIR` populated on disk,
+and with files fetched on the fly from Hugging Face (tiny fixture files or a mocked
 `huggingface_hub`, so tests stay fast and do not need the full dataset).
+
+When the external disk is absent (`MMAUD_DATA_DIR` falls back to repo-local
+`data/MMAUD`), `disk_sequences()` (sequences whose sensor bag is complete on disk - what
+the replayer UI offers) is empty; `select_sequence.py --list` then says so loudly and
+points to `uv run python scripts/mmaud/fetch_sequence.py --sequence Avata`, which
+downloads just one sequence's small files (ground-truth bag, audio WAVs, a capped
+time-prefix of the per-frame files) into the repo-local root. The 12-55 GB sensor bags
+stay disk-only (`--include-rosbag` opts in, loudly); `bag_status()` reports
+ok/split/missing per bag (split bags like `m3e` need the dataset's `reassemble_bag.py`
+once on `D:\MMAUD`).
 
 ## Configuration
 
@@ -244,9 +255,9 @@ The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/na
 ## Notes / known quirks
 
 - The template's toy-dataset code was removed/rewired: `src/thesis/data.py` (targeted a nonexistent `data/boxes` index) is deleted; `src/thesis/antiuav/extract.py` now runs over `AntiUAVFrames`. The Anti-UAV data flow is `antiuav/preprocess.py` -> `antiuav/index.py` -> `index.db` -> `antiuav/dataset.py`.
-- `src/thesis/eval.py` and `metrics.py` are placeholders for the upcoming evaluation; `experiments/` and `logs/` are reserved for run outputs (contents gitignored).
+- `src/thesis/eval.py` and `metrics.py` are placeholders for the upcoming evaluation; `experiments/` and `logs/` are reserved for run outputs but not gitignored (an accidental commit would track them; revisit upon starting logs and experiments).
 - No console script is installed: run the CLIs directly, e.g. `uv run python scripts/antiuav/manual_dataloader.py --split val`. (Distribution name: `ua-mm-fusion-uav-detection`; import package: `thesis`.)
-- `data/`, `outputs/`, `model_weights/`, `experiments/*`, `logs/*`, `.venv/`, `uv.lock` and caches are gitignored; only code, config, docs and notebooks are tracked.
+- `data/`, `outputs/`, `model_weights/`, `.venv/`, `uv.lock` and caches are gitignored; only code, config, docs and notebooks are tracked. `experiments/` and `logs/` are reserved for run outputs but not gitignored: an accidental commit would track their contents (revisit upon starting logs and experiments).
 - Line endings are pinned in `.gitattributes` (git: LF in the repo, CRLF in the working tree) and `.editorconfig` (editor: same, LF for `*.ipynb`). Tools that rewrite whole files (e.g. `uv add`, `sed -i`) emit LF; git converts back to CRLF on the next checkout, so don't "fix" a file to CRLF by hand.
 
 ## Branches

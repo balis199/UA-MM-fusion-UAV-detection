@@ -47,7 +47,7 @@ def load_json(
     with open(path) as f:
         data = json.load(f)
 
-    # Convert paths to strings
+    # Convert path columns to Path
     if path_cols is not None:
         for name in path_cols:
             data[name] = Path(data[name])

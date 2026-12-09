@@ -8,8 +8,8 @@ TODO.md item 7), use that in all new code instead of hand-rolling DataLoader(...
 The sqlite index must exist already: build it with "uv run python scripts/antiuav/sqlite_index.py".
 
 Example:
-    python scripts/antiuav/manual_dataloader.py --split val --batch-size 8 --max-batches 5
-    python scripts/antiuav/manual_dataloader.py --split test --conditions FM --drone-only
+    uv run python scripts/antiuav/manual_dataloader.py --split val --batch-size 8 --max-batches 5
+    uv run python scripts/antiuav/manual_dataloader.py --split test --conditions FM --drone-only
 """
 
 from __future__ import annotations

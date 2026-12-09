@@ -4,8 +4,8 @@ Writes a test file of --size-mib MiB in --chunk-mib MiB chunks, reads it back,
 then deletes it. Run while no download is in progress for clean numbers.
 
 Example:
-    python scripts/mmaud/disk_speed.py
-    python scripts/mmaud/disk_speed.py --size-mib 4096
+    uv run python scripts/mmaud/disk_speed.py
+    uv run python scripts/mmaud/disk_speed.py --size-mib 4096
 """
 
 from __future__ import annotations

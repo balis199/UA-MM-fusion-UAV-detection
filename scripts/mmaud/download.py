@@ -20,26 +20,37 @@ by re-running the same command. For speed, log in with a read-only token
 Unauthenticated requests may be rate-limited. Never put the token in the repo.
 
 Examples:
-    python scripts/mmaud/download.py --list
-    python scripts/mmaud/download.py --include "V1/filesystem_format/*"
-    python scripts/mmaud/download.py --include "V1/rosbag/*" "V2_V3/*"
-    python scripts/mmaud/download.py --include "V1/filesystem_format/Avata/*"
-    python scripts/mmaud/download.py --exclude "V1/filesystem_format/*"
-    python scripts/mmaud/download.py --workers 16
+    uv run python scripts/mmaud/download.py --list
+    uv run python scripts/mmaud/download.py --include "V1/filesystem_format/*"
+    uv run python scripts/mmaud/download.py --include "V1/rosbag/*" "V2_V3/*"
+    uv run python scripts/mmaud/download.py --include "V1/filesystem_format/Avata/*"
+    uv run python scripts/mmaud/download.py --include "V1/filesystem_format/*" --no-xet   # many small files: plain HTTP
+    uv run python scripts/mmaud/download.py --exclude "V1/filesystem_format/*"
+    uv run python scripts/mmaud/download.py --workers 16
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import sys
 from collections import defaultdict
 from fnmatch import fnmatch
 from pathlib import Path
 
-# Must be set before huggingface_hub imports hf_xet.
+# Must be set before huggingface_hub imports hf_xet. --no-xet disables xet entirely
+# (set here because hf_xet reads the env at import time): use it for batches of many
+# small files, where the xet high-performance bulk prepare stalls - plain HTTP per-file
+# downloads are much faster there. Keep xet (default) for big files like the rosbags.
+if "--no-xet" in sys.argv:
+    os.environ["HF_HUB_DISABLE_XET"] = "1"
 os.environ.setdefault("HF_XET_HIGH_PERFORMANCE", "1")
 
+import time
+from types import SimpleNamespace
+
 from huggingface_hub import HfApi, get_token, snapshot_download
+from huggingface_hub.hf_api import RepoFile
 
 from thesis.mmaud.data import REPO_ID
 from thesis.paths import MMAUD_DATA_DIR
@@ -53,6 +64,31 @@ def _positive_int(value: str) -> int:
     if number <= 0:
         raise argparse.ArgumentTypeError("must be a positive integer")
     return number
+
+
+def _list_repo_files(api: HfApi, repo_id: str, retries: int = 4) -> list:
+    """All (rfilename, size) in the repo, as SimpleNamespace, via paginated tree pages.
+
+    Uses list_repo_tree instead of dataset_info(files_metadata=True): the latter returns
+    one large (~21 MB) JSON body which the HF CDN intermittently cuts mid-transfer
+    ("peer closed connection"), while the paginated tree pages are small and reliable.
+    Retries a few times anyway.
+    """
+    last_exc: Exception | None = None
+    for attempt in range(retries):
+        try:
+            return [
+                SimpleNamespace(rfilename=f.path, size=f.size)
+                for f in api.list_repo_tree(
+                    repo_id, repo_type="dataset", recursive=True, expand=True
+                )
+                if isinstance(f, RepoFile)
+            ]
+        except Exception as exc:  # retry any transient HF/HTTP failure
+            last_exc = exc
+            print(f"repo listing attempt {attempt + 1}/{retries} failed: {exc}; retrying...")
+            time.sleep(2**attempt)
+    raise RuntimeError(f"repo listing of {repo_id} failed after {retries} attempts") from last_exc
 
 
 def main() -> None:
@@ -92,7 +128,16 @@ def main() -> None:
         default=16,
         help="Concurrent file downloads (default: %(default)s)",
     )
+    parser.add_argument(
+        "--no-xet",
+        action="store_true",
+        help="Disable the xet transfer backend (plain HTTP per file). Faster for batches of "
+        "many small files (e.g. V1/filesystem_format); the xet bulk prepare stalls there. "
+        "Keep xet for big files like the rosbags.",
+    )
     args = parser.parse_args()
+    if args.no_xet:
+        print("xet disabled (HF_HUB_DISABLE_XET=1): plain HTTP per file")
 
     token = get_token()
     if token is None:
@@ -102,8 +147,8 @@ def main() -> None:
             "as the HF_TOKEN environment variable."
         )
 
-    siblings = HfApi().dataset_info(args.repo_id, files_metadata=True).siblings
-    if siblings is None:
+    siblings = _list_repo_files(HfApi(), args.repo_id)
+    if not siblings:
         raise RuntimeError(f"Hugging Face returned no file metadata for {args.repo_id}")
 
     if args.list:

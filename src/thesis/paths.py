@@ -6,7 +6,7 @@ directory constants are anchored at REPO_ROOT, so they resolve correctly
 regardless of the working directory the
 code (notebook, script, ...) is launched from. Never hardcode paths elsewhere.
 Dataset roots can be redirected with an environment variable of the same name
-(e.g. MMAUD_DATA_DIR=E:\\MMAUD) MMAUD_DATA_DIR defaults to the external disk D:\\MMAUD when that directory
+(e.g. MMAUD_DATA_DIR=D:\\MMAUD). MMAUD_DATA_DIR defaults to the external disk D:\\MMAUD when that directory
 exists, else the repo-local data/MMAUD (with a warning).
 
 Data access rule: read dataset files only via these constants + `join()`. For MMAUD,
@@ -41,7 +41,7 @@ ANTI_UAV_DATA_DIR = DATA_DIR / "Anti-UAV-RGBT"
 # MMAUD dataset root (active dataset; imported from Hugging Face). Too big for
 # the repo drive, so it defaults to the external disk D:\MMAUD when that
 # directory exists, else the repo-local data/MMAUD (with a warning). The
-# MMAUD_DATA_DIR environment variable overrides both, e.g. MMAUD_DATA_DIR=E:\MMAUD
+# MMAUD_DATA_DIR environment variable overrides both, e.g. MMAUD_DATA_DIR=D:\MMAUD
 MMAUD_EXTERNAL_DATA_DIR = Path("D:/MMAUD")
 
 

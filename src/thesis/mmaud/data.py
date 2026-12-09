@@ -15,12 +15,21 @@ All upcoming MMAUD scripts and notebooks read files through `mmaud_path()` (or
 - `mmaud_files(pattern, sequence=...)` lists dataset-relative file paths from the
   HF repo listing (the source of truth, so partial local copies don't hide files),
   falling back to the disk listing under `MMAUD_DATA_DIR` when offline.
+- `mmaud_bags(sequence, kind="rosbag"|"ground_truth")` lists a sequence's bag files;
+  `bag_status(rel)` says whether a bag is `ok` (on disk), `split` (parts + manifest,
+  needs reassembly), or `missing`; `disk_sequences()` lists the sequences whose sensor
+  bag is complete on disk - what the replayer UI offers for selection.
+- `fetch_sequence(sequence, ...)` downloads one sequence's small files (GT bag, audio,
+  a capped time-prefix of per-frame files) from HF into `MMAUD_DATA_DIR`, so small
+  subsets can be checked when the external disk is absent. The 12-55 GB sensor bags
+  stay disk-only unless explicitly requested.
 
 Selected sequence: `set_sequence()` / `get_sequence()` persist the active sequence
 to `SELECTED_SEQUENCE_FILE` under `MMAUD_DATA_DIR`, read back through
 `thesis.paths.join` like any other dataset file. `mmaud_files()` applies it, so
 downstream tasks (e.g. the rosbag replayer, TODO.md item 2) only show that
 sequence instead of all sequences. Set it with `scripts/mmaud/select_sequence.py`.
+Pass `sequence=ALL` to the listing helpers to ignore the saved selection.
 
 Tests must cover both modes (TODO.md item 22): a populated local MMAUD_DATA_DIR
 and the on-the-fly HF fallback (tiny fixtures or a mocked huggingface_hub).
@@ -30,10 +39,19 @@ from __future__ import annotations
 
 import re
 import warnings
+from collections import defaultdict
 from fnmatch import fnmatch
+from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 
-from huggingface_hub import hf_hub_download, hf_hub_url, list_repo_files
+from huggingface_hub import (
+    HfApi,
+    get_hf_file_metadata,
+    hf_hub_download,
+    hf_hub_url,
+    list_repo_files,
+    snapshot_download,
+)
 
 from thesis.paths import MMAUD_DATA_DIR, join
 from thesis.utils.json_io import load_json, save_json
@@ -42,6 +60,9 @@ REPO_ID = "Yuan-Shenghai/MMAUD"  # MMAUD, arXiv 2402.03706 (github.com/ntu-aris/
 
 # file under MMAUD_DATA_DIR that stores the selected sequence
 SELECTED_SEQUENCE_FILE = "selected_sequence.json"
+
+# pass as `sequence=...` to the listing helpers to ignore the saved selection
+ALL = "*"
 
 # dataset-relative roots whose child directories are sequence names
 _SEQUENCE_ROOTS = ("V1/filesystem_format", "V2_V3/filesystem_format", "V2_V3/audio")
@@ -62,13 +83,26 @@ def _posix(relative: str | Path) -> str:
     return "/".join(PureWindowsPath(str(relative)).parts)
 
 
-def mmaud_path(relative: str | Path, *, repo_id: str = REPO_ID) -> Path:
+def mmaud_path(
+    relative: str | Path, *, repo_id: str = REPO_ID, warn_above_bytes: float = 1e9
+) -> Path:
     """Local `Path` to an MMAUD file: from `MMAUD_DATA_DIR` when present there,
-    else fetched on the fly from Hugging Face into the HF cache."""
+    else fetched on the fly from Hugging Face into the HF cache. Warns loudly when the
+    HF fallback pulls a large file (> `warn_above_bytes`, default 1 GB) - for big files
+    prefer the external disk or `fetch_sequence()`."""
     local = join(MMAUD_DATA_DIR, relative)
     if local.is_file():
         return local
-    return Path(hf_hub_download(repo_id=repo_id, repo_type="dataset", filename=_posix(relative)))
+    rel = _posix(relative)
+    size = get_hf_file_metadata(hf_hub_url(repo_id, rel, repo_type="dataset")).size or 0
+    if size > warn_above_bytes:
+        warnings.warn(
+            f"{rel} is not under {MMAUD_DATA_DIR}; fetching {size / 1e9:.1f} GB from HF into "
+            f"the HF cache. For big files prefer the external disk (D:\\MMAUD) or "
+            f"fetch_sequence() / scripts/mmaud/download.py.",
+            stacklevel=2,
+        )
+    return Path(hf_hub_download(repo_id=repo_id, repo_type="dataset", filename=rel))
 
 
 def mmaud_url(relative: str | Path, *, repo_id: str = REPO_ID) -> str:
@@ -97,9 +131,11 @@ def _disk_files() -> list[str]:
     return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
 
 
+@lru_cache(maxsize=4)
 def _repo_files(repo_id: str = REPO_ID) -> list[str]:
     """Dataset-relative paths of all files in the HF repo, falling back to the disk
-    listing under `MMAUD_DATA_DIR` when the HF listing is unreachable (offline)."""
+    listing under `MMAUD_DATA_DIR` when the HF listing is unreachable (offline).
+    Cached (the listing is 83k+ files); tests can reset via `_repo_files.cache_clear()`."""
     try:
         return list_repo_files(repo_id, repo_type="dataset")
     except Exception as exc:
@@ -126,8 +162,8 @@ def mmaud_files(
     """Dataset-relative file paths matching ``pattern`` (fnmatch against the relative
     path; default ``"*"`` is everything). When ``sequence`` is None, the saved
     selection (see `get_sequence`) is applied, so only that sequence's files are
-    listed."""
-    seq = sequence if sequence is not None else get_sequence()
+    listed; pass ``sequence=ALL`` to list all sequences regardless of the selection."""
+    seq = sequence_filter(sequence)
     return sorted(f for f in _all_files(sequence=seq, repo_id=repo_id) if fnmatch(f, pattern))
 
 
@@ -174,5 +210,149 @@ def get_sequence() -> str | None:
 
 
 def sequence_filter(sequence: str | None = None) -> str | None:
-    """Effective sequence filter: explicit ``sequence``, else the saved selection."""
+    """Effective sequence filter: ``ALL`` -> None (no filter), explicit ``sequence`` ->
+    itself, else the saved selection."""
+    if sequence == ALL:
+        return None
     return sequence if sequence is not None else get_sequence()
+
+
+def mmaud_bags(
+    sequence: str | None = None, *, kind: str = "rosbag", repo_id: str = REPO_ID
+) -> list[str]:
+    """Bag files (dataset-relative) of a sequence: ``kind="rosbag"`` -> `*/rosbag/<seq>*`
+    sensor bags, ``kind="ground_truth"`` -> `*/ground_truth/<seq>.bag`. Split bags are
+    represented by their assembled name derived from the `.parts.json` manifest
+    (`m3e.bag.part001` + `m3e.bag.parts.json` -> `m3e.bag`). Applies the saved selection
+    when ``sequence`` is None; pass ``ALL`` for all sequences."""
+    seq = sequence_filter(sequence)
+    files = _all_files(sequence=seq, repo_id=repo_id)
+    bags = {
+        f
+        for f in files
+        if f"/{kind}/" in f
+        and ".bag" in f
+        and _BAG_NAME_RE.sub("", f.rsplit("/", 1)[-1]) not in _NON_SEQUENCE_BAGS
+    }
+    bags |= {m[: -len(".parts.json")] for m in files if m.endswith(".parts.json")}
+    return sorted(bags)
+
+
+def bag_status(relative: str | Path, *, repo_id: str = REPO_ID) -> str:
+    """Status of a bag: ``"ok"`` when the assembled bag file exists under
+    `MMAUD_DATA_DIR`; ``"split"`` when it is distributed as parts (a `<bag>.parts.json`
+    manifest exists but the assembled bag is not on disk - reassemble with the dataset's
+    `reassemble_bag.py`); ``"missing"`` when it is in the HF repo but not downloaded;
+    ``"unknown"`` otherwise."""
+    rel = _posix(relative)
+    if join(MMAUD_DATA_DIR, rel).is_file():
+        return "ok"
+    repo_files = set(_repo_files(repo_id))
+    if f"{rel}.parts.json" in repo_files or join(MMAUD_DATA_DIR, f"{rel}.parts.json").is_file():
+        return "split"
+    if rel in repo_files:
+        return "missing"
+    return "unknown"
+
+
+def disk_sequences(*, repo_id: str = REPO_ID) -> list[str]:
+    """Sequences whose sensor rosbag is complete on disk under `MMAUD_DATA_DIR`
+    (assembled `.bag` present; split bags like `m3e` count as unavailable until
+    reassembled). This is what the replayer UI offers for selection - HF-only sequences
+    would stall on multi-GB downloads."""
+    out = []
+    for seq in list_sequences(repo_id=repo_id):
+        bags = [b for b in mmaud_bags(seq, kind="rosbag", repo_id=repo_id) if b.endswith(".bag")]
+        if bags and all(bag_status(b, repo_id=repo_id) == "ok" for b in bags):
+            out.append(seq)
+    return sorted(out)
+
+
+def fetch_sequence(
+    sequence: str,
+    *,
+    max_frames_per_modality: int | None = 200,
+    include_audio: bool = True,
+    include_rosbag: bool = False,
+    dry_run: bool = False,
+    workers: int = 8,
+    repo_id: str = REPO_ID,
+) -> list[Path]:
+    """Download a single sequence from Hugging Face into `MMAUD_DATA_DIR` (repo-local
+    `data/MMAUD` when the external disk is absent), so small subsets can be checked
+    without `D:\\MMAUD`. Loudly prints what it fetches.
+
+    Default selection: the sequence's ground-truth bag(s) (a few MB), its audio WAVs
+    (`V2_V3/audio/<seq>/`, ~19 MB each), and up to `max_frames_per_modality` timestamped
+    files per modality under `V1/filesystem_format/<seq>/` (names sort in time order, so
+    this is a time prefix; None = all frames). The 12-55 GB sensor rosbag is only fetched
+    with ``include_rosbag=True`` (as parts + manifest, with a size warning) - for full
+    bags prefer the external disk or `scripts/mmaud/download.py`.
+
+    Returns the local paths of the fetched files ([] on dry_run).
+    """
+    files = _all_files(sequence=sequence, repo_id=repo_id)
+    gt_bags = [f for f in files if "/ground_truth/" in f and f.endswith(".bag")]
+    audio = [f for f in files if f.startswith("V2_V3/audio/") and f.endswith(".wav")]
+    frames = [f for f in files if f.startswith("V1/filesystem_format/")]
+    bags = mmaud_bags(sequence, kind="rosbag", repo_id=repo_id)
+
+    chosen = list(gt_bags)
+    if include_audio:
+        chosen += audio
+    if max_frames_per_modality is not None:
+        by_modality: dict[str, list[str]] = defaultdict(list)
+        for f in frames:  # V1/filesystem_format/<seq>/<modality>/<timestamp>.<ext>
+            by_modality[f.split("/")[3]].append(f)
+        for modality in sorted(by_modality):
+            chosen += sorted(by_modality[modality])[:max_frames_per_modality]
+    else:
+        chosen += frames
+    if include_rosbag:
+        for bag in bags:
+            chosen += [f for f in files if f == bag or f.startswith(f"{bag}.")]
+    chosen = sorted(set(chosen))
+
+    sizes = {
+        s.rfilename: s.size or 0
+        for s in HfApi().dataset_info(repo_id, files_metadata=True).siblings
+        if s.rfilename in set(chosen)
+    }
+    total = sum(sizes.values())
+    n_frames = sum(1 for f in chosen if f.startswith("V1/filesystem_format/"))
+    n_bag_files = sum(
+        1
+        for f in chosen
+        if f not in gt_bags and f not in audio and not f.startswith("V1/filesystem_format/")
+    )
+    print(f"fetch_sequence({sequence!r}) -> {MMAUD_DATA_DIR}")
+    print(
+        f"  {len(chosen):,} files, {total / 1e9:.2f} GB: {len(gt_bags)} ground-truth bags, "
+        f"{len(audio) if include_audio else 0} audio WAVs, {n_frames} frame files, "
+        f"{n_bag_files} sensor-bag files"
+        + (
+            ""
+            if include_rosbag
+            else " (sensor bag EXCLUDED - include_rosbag=True or use D:\\MMAUD for it)"
+        )
+    )
+    if include_rosbag and total > 1e9:
+        warnings.warn(
+            f"fetch_sequence({sequence!r}, include_rosbag=True) downloads {total / 1e9:.1f} GB "
+            f"into {MMAUD_DATA_DIR}; the repo drive may not have room - prefer D:\\MMAUD.",
+            stacklevel=2,
+        )
+    if dry_run:
+        for f in chosen:
+            print(f"    {f}")
+        return []
+    if chosen:
+        snapshot_download(
+            repo_id=repo_id,
+            repo_type="dataset",
+            local_dir=Path(MMAUD_DATA_DIR),
+            allow_patterns=chosen,
+            max_workers=workers,
+        )
+    print(f"  done: {len(chosen)} files under {MMAUD_DATA_DIR}")
+    return [join(MMAUD_DATA_DIR, f) for f in chosen]
