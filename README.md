@@ -6,9 +6,9 @@ Project structure adapted from am00ma/thesis-template.
 
 ## Current status
 
-- **Anti-UAV is paused for now; MMAUD is next** (supervisor decision after the alignment analysis below): dataset import + exploration come first; the full MMAUD pipeline (import -> sqlite index -> torch Dataset -> dataloader) is TODO.md ## MMAUD, items 1-5. Everything Anti-UAV-specific is annotated as such; see "Generic vs dataset-specific" below the repository layout.
+- **Anti-UAV is paused for now; MMAUD is next** (supervisor decision after the alignment analysis below): dataset import + exploration come first; the full MMAUD pipeline (import -> rosbag replayer -> sqlite index -> torch Dataset -> dataloader) is TODO.md ## MMAUD, items 1-6. Everything Anti-UAV-specific is annotated as such; see "Generic vs dataset-specific" below the repository layout.
 - **Data pipeline is done**: the Anti-UAV RGB-T videos are cut up into per-frame PNGs (`data/Anti-UAV-RGBT/processed/`) and indexed into a SQLite database (`index.db`) that maps every frame to its ground-truth box, drone-presence flag and adverse-condition tags.
-- **A PyTorch dataloader now exists**: `src/thesis/antiuav/dataset.py` (`AntiUAVFrames`) joins the `frames_rgb` / `frames_thermal` index tables on `(sequence, frame_id)` and yields aligned RGB-T frame-pair samples (images, per-modality GT boxes, drone flag, condition one-hots). `scripts/antiuav/manual_dataloader.py` iterates batches of it as a manual smoke test (the shared `make_dataloader(...)` factory for new code is planned next, TODO.md item 6).
+- **A PyTorch dataloader now exists**: `src/thesis/antiuav/dataset.py` (`AntiUAVFrames`) joins the `frames_rgb` / `frames_thermal` index tables on `(sequence, frame_id)` and yields aligned RGB-T frame-pair samples (images, per-modality GT boxes, drone flag, condition one-hots). `scripts/antiuav/manual_dataloader.py` iterates batches of it as a manual smoke test (the shared `make_dataloader(...)` factory for new code is planned next, TODO.md item 7).
 - **Modality alignment was explored and ruled out**: the RGB and IR ground-truth boxes themselves disagree, so pixel-level alignment of the two streams is not feasible to rely on. Current direction is **unaligned fusion**; "disagreement uncertainty" cannot be separated from GT disagreement, so it is not very explorable.
 - **Model side is in early stages**: YOLOv5/UNet loading via `torch.hub` (`models.py`) and a feature-extraction loop over the Anti-UAV frames (`antiuav/extract.py`) exist, plus a YOLOv5s checkpoint (`model_weights/edtc_yolov5s.pt`) and `notebooks/antiuav/predict_thermal_edtc.ipynb` with first thermal predictions from that checkpoint. There is no fusion model, training loop or evaluation yet (`eval.py` and `metrics.py` are placeholders).
 
@@ -38,14 +38,18 @@ Project structure adapted from am00ma/thesis-template.
 │       ├── check_alignment_per_sequence.py  # marimo app: per-sequence fits with outlier handling (none/mad/ransac)
 │       └── predict_thermal_edtc.ipynb  # first thermal predictions with edtc_yolov5s.pt
 │   └── mmaud/                          # MMAUD exploration (jupyter)
-│       └── demo.ipynb                  # pull a tiny all-modalities MMAUD slice from Hugging Face into data/MMAUD/ and display it
+│       └── check.ipynb                 # pull a tiny all-modalities MMAUD slice from Hugging Face into data/MMAUD/ and display it
 ├── scripts/
 │   ├── serve_datasette.py              # generic: serve any dataset's index.db in datasette (defaults to Anti-UAV)
-│   └── antiuav/                        # Anti-UAV CLI runners
+│   ├── antiuav/                        # Anti-UAV CLI runners
 │       ├── preprocess.py               # CLI wrapper around the preprocessing pipeline
 │       ├── sqlite_index.py             # CLI wrapper: build index.db from processed frames + labels
-│       ├── manual_dataloader.py       # CLI: manual DataLoader smoke test over AntiUAVFrames (shared make_dataloader planned, TODO 6)
+│       ├── manual_dataloader.py       # CLI: manual DataLoader smoke test over AntiUAVFrames (shared make_dataloader planned, TODO 7)
 │       └── extract_features.py         # CLI wrapper: feature extraction over a split (AntiUAVFrames + model)
+│   └── mmaud/                          # MMAUD CLI runners
+│       ├── download.py                 # full dataset import from Hugging Face into MMAUD_DATA_DIR
+│       ├── select_sequence.py          # CLI: set/show/clear the selected sequence (see src/thesis/mmaud/data.py)
+│       └── disk_speed.py              # disk throughput measurement for the MMAUD import
 └── src/thesis/
     ├── paths.py                        # repo path constants (DATA_DIR, OUTPUT_DIR, ANTI_UAV_DATA_DIR, ...)
     ├── config.py                       # Config dataclass: data + model (yolo/unet) settings
@@ -54,6 +58,8 @@ Project structure adapted from am00ma/thesis-template.
     ├── eval.py, metrics.py             # placeholders for the upcoming evaluation
     ├── utils/                          # sqlite helpers (db.py), generic DataFrameDataset base with views
     │                                   #   (dataset.py), git status helper (git.py), json helpers (json_io.py)
+    ├── mmaud/                          # MMAUD data access (dataset-specific)
+    │   └── data.py                     #   mmaud_path/mmaud_url/mmaud_files: disk vs on-the-fly HF reads + selected sequence
     └── antiuav/                        # Anti-UAV RGB-T pipeline (dataset-specific)
         ├── preprocess.py               # Frame / Sequence / Preprocess: video -> cut-up frames (resumable)
         ├── index.py                    # build index.db from processed frames + raw labels + conditions
@@ -63,9 +69,9 @@ Project structure adapted from am00ma/thesis-template.
 
 ### Generic vs dataset-specific
 
-- Generic, shared by all datasets: `src/thesis/paths.py`, `config.py`, `transforms.py`, `models.py`, `eval.py`, `metrics.py`, `src/thesis/utils/`, the planned `src/thesis/dataloader.py` (`make_dataloader`, TODO.md item 6) and `scripts/serve_datasette.py`.
+- Generic, shared by all datasets: `src/thesis/paths.py`, `config.py`, `transforms.py`, `models.py`, `eval.py`, `metrics.py`, `src/thesis/utils/`, the planned `src/thesis/dataloader.py` (`make_dataloader`, TODO.md item 7) and `scripts/serve_datasette.py`.
 - Dataset-specific, in per-dataset folders named after the dataset: `src/thesis/antiuav/`, `scripts/antiuav/`, `notebooks/antiuav/`, `data/Anti-UAV-RGBT/` and the Anti-UAV-specific plan docs `DATALOADER.md` / `OVERVIEW.md`.
-- A new dataset (next: MMAUD, TODO.md items 1-5) gets its own `src/thesis/<dataset>/`, `scripts/<dataset>/`, `notebooks/<dataset>/` folders plus a dataset-root constant in `src/thesis/paths.py` (e.g. `MMAUD_DATA_DIR`); it reuses the generic modules above and follows the same pipeline shape (preprocess -> sqlite index -> torch Dataset over the index with views).
+- A new dataset (next: MMAUD, TODO.md items 1-6) gets its own `src/thesis/<dataset>/`, `scripts/<dataset>/`, `notebooks/<dataset>/` folders plus a dataset-root constant in `src/thesis/paths.py` (e.g. `MMAUD_DATA_DIR`); it reuses the generic modules above and follows the same pipeline shape (preprocess -> sqlite index -> torch Dataset over the index with views).
 
 ## Setup
 
@@ -144,7 +150,7 @@ Serves `index.db` (immutable) with the dataset folder mounted at `/dataset/...`,
 uv run python scripts/antiuav/manual_dataloader.py --split val --batch-size 8 --max-batches 5
 ```
 
-The script builds the `DataLoader` by hand (manual smoke test) and stays as is; a shared `make_dataloader(...)` factory in `src/thesis/dataloader.py` is the next step (TODO.md item 6) and should be used in all new code.
+The script builds the `DataLoader` by hand (manual smoke test) and stays as is; a shared `make_dataloader(...)` factory in `src/thesis/dataloader.py` is the next step (TODO.md item 7) and should be used in all new code.
 
 `AntiUAVFrames` (`src/thesis/antiuav/dataset.py`) joins `frames_rgb` and `frames_thermal` on `(sequence, frame_id)` (both modalities are cut up with the same parameters, so they align 1:1) and returns one dict sample per RGB-T pair:
 
@@ -198,13 +204,42 @@ Import the full dataset (all 83k+ files, all sequences and modalities) with
 `uv run python scripts/mmaud/download.py` (TODO.md item 1). From there it
 follows the same pipeline shape as Anti-UAV (sqlite index -> torch Dataset over the
 index with views), in `src/thesis/mmaud/`, `scripts/mmaud/` and `notebooks/mmaud/`.
-Exploration comes first (`notebooks/mmaud/`, TODO.md item 3): visualise all modalities
+Exploration comes first (`notebooks/mmaud/`, TODO.md item 4): visualise all modalities
 and the ground truth and check the creators' preprocessing and augmentation notes
-before building the index. See TODO.md ## MMAUD (items 1-5).
+before building the index. See TODO.md ## MMAUD (items 1-6).
+
+### Data access: disk vs on-the-fly Hugging Face
+
+All MMAUD code reads files through `src/thesis/mmaud/data.py`, never by hand-rolling
+`MMAUD_DATA_DIR` joins or `hf_hub_download` calls:
+
+- `mmaud_path(relative)` returns the file under `MMAUD_DATA_DIR` when present there,
+  else fetches just that file from Hugging Face into the HF cache. Either way the
+  caller gets a plain `Path` to open with any library, exactly as when reading from
+  disk; nothing is written into the repo.
+- `mmaud_url(relative)` gives the remote URL for streaming / HTTP range reads of huge
+  files (audio WAVs, rosbags) without a full download.
+- `mmaud_files(pattern)` lists dataset-relative files, from disk when found there,
+  else from the HF repo listing.
+
+The full dataset is expected at `MMAUD_DATA_DIR` (default `D:\MMAUD` on the external
+disk, `MMAUD_DATA_DIR` env var override, repo-local `data/MMAUD` as fallback); no full
+snapshot is required, since missing files are fetched on the fly from
+`Yuan-Shenghai/MMAUD`.
+
+Selected sequence: `uv run python scripts/mmaud/select_sequence.py --set Avata` saves
+the active sequence to `selected_sequence.json` under `MMAUD_DATA_DIR` (read back via
+`thesis.paths.join` like any other dataset file; `get_sequence()` in
+`src/thesis/mmaud/data.py`). `mmaud_files()` and downstream runners (e.g. the rosbag
+replayer, TODO.md item 2) apply it and only show that sequence instead of all
+sequences; no selection means all sequences. Tests of scripts and notebooks must pass
+in both data-access modes: with `MMAUD_DATA_DIR` populated on disk, and with files
+fetched on the fly from Hugging Face (tiny fixture files or a mocked
+`huggingface_hub`, so tests stay fast and do not need the full dataset).
 
 ## Configuration
 
-The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/name/split/frac/seed/batch size and the model (`yolov5s` with pretrained weights, or `unet`). `config/default.json` mirrors these but is **not loaded by any code yet**; wiring it up (or dropping it) is TODO.md item 7. The dataloader path does not use `Config`: it takes its kwargs directly on `AntiUAVFrames`.
+The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/name/split/frac/seed/batch size and the model (`yolov5s` with pretrained weights, or `unet`). `config/default.json` mirrors these but is **not loaded by any code yet**; wiring it up (or dropping it) is TODO.md item 18. The dataloader path does not use `Config`: it takes its kwargs directly on `AntiUAVFrames`.
 
 ## Notes / known quirks
 

@@ -41,9 +41,8 @@ os.environ.setdefault("HF_XET_HIGH_PERFORMANCE", "1")
 
 from huggingface_hub import HfApi, get_token, snapshot_download
 
+from thesis.mmaud.data import REPO_ID
 from thesis.paths import MMAUD_DATA_DIR
-
-REPO_ID = "Yuan-Shenghai/MMAUD"  # MMAUD, arXiv 2402.03706 (github.com/ntu-aris/MMAUD)
 
 
 def _positive_int(value: str) -> int:
