@@ -4,7 +4,7 @@ The selection is saved to `selected_sequence.json` under MMAUD_DATA_DIR and read
 back through `thesis.paths.join`, exactly like any other dataset file (see
 `src/thesis/mmaud/data.py`). All MMAUD helpers apply it: `mmaud_files()` lists
 only that sequence's files, and downstream runners (e.g. the rosbag replayer,
-TODO.md item 2) show only that sequence instead of all sequences.
+show only that sequence instead of all sequences.
 
 Examples:
     uv run python scripts/mmaud/select_sequence.py --set Avata

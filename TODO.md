@@ -1,6 +1,6 @@
 # TODO
 
-Prioritized.
+Plans live here (and on the mirrored Obsidian todo board) only. Other files/notes should not reference todos and do not duplicate the plan to avoid confusion.
 
 ## MMAUD
 
@@ -18,16 +18,19 @@ downstream tasks show only the selected sequence instead of all sequences. Also 
 files (GT bag, audio, capped frame prefix) into `MMAUD_DATA_DIR` - the loud fallback
 when `D:\MMAUD` is absent and the repo-local root is empty; sensor bags stay disk-only.
 
-1. **Import infra for MMAUD through Hugging Face**: add `huggingface_hub` to the
-   dependencies and a `scripts/mmaud/download.py` runner that pulls the dataset into
-   `MMAUD_DATA_DIR`. Done: `huggingface-hub` is a main dependency and
-   `scripts/mmaud/download.py` snapshots `Yuan-Shenghai/MMAUD` into `MMAUD_DATA_DIR`
-   (defaults to `D:\MMAUD` on the external disk, repo-local `data/MMAUD` as fallback).
-2. **Rosbag replayer with sequence selector (UI)**: watch the selected sequence with all
-   data streams before anything is indexed. Shape: marimo app `notebooks/mmaud/replay_rosbag.py`
-   (sequence dropdown + options + "open in Rerun" button; the rerun viewer provides
-   play/pause/next/prev-frame on its timeline, so no hand-rolled playback controls), thin
-   headless CLI `scripts/mmaud/replay_rosbag.py`, all logic in `src/thesis/mmaud/replay.py`;
+1. **Import infra for MMAUD through Hugging Face** (done): `huggingface_hub` is a main
+   dependency and `scripts/mmaud/download.py` snapshots `Yuan-Shenghai/MMAUD` into
+   `MMAUD_DATA_DIR` (defaults to `D:\MMAUD` on the external disk, repo-local
+   `data/MMAUD` as fallback).
+2. **Rosbag replayer with sequence selector (UI)** (in progress, recorders too slow):
+   `src/thesis/mmaud/replay.py` + `scripts/mmaud/build_recording.py` (long-running
+   build, tqdm) + `notebooks/mmaud/replay_rosbag.py` (marimo: list + open existing
+   .rrd), tests in `tests/test_mmaud_replay.py`. Original plan: watch the selected
+   sequence with all data streams before anything is indexed. Shape: marimo app
+   `notebooks/mmaud/replay_rosbag.py` (sequence dropdown + options + "open in Rerun"
+   button; the rerun viewer provides play/pause/next/prev-frame on its timeline, so
+   no hand-rolled playback controls), thin headless CLI
+   `scripts/mmaud/build_recording.py`, all logic in `src/thesis/mmaud/replay.py`;
    libs `rosbags` + `rerun-sdk` as dev deps. Plan:
    - Bags are local-first: all sensor bags are byte-complete on `D:\MMAUD` except `m3e`,
      which is split into parts - reassemble once up front with the dataset's own
@@ -51,7 +54,7 @@ when `D:\MMAUD` is absent and the repo-local root is empty; sensor bags stay dis
      Image/CompressedImage -> `rr.Image`, PointCloud2 -> `rr.Points3D` (decimated),
      PoseStamped (Leica GT) -> track, TFMessage -> `rr.Transform3D`, audio -> `rr.Audio`;
      times from bag header stamps.
-   - Tests (item 22): tiny fixture `.bag` written with rosbags `Writer` into a temp
+   - Tests: tiny fixture `.bag` written with rosbags `Writer` into a temp
      `MMAUD_DATA_DIR` + mocked `huggingface_hub` for the fallback mode; cover
      `bag_status`/`disk_sequences`, sequence filtering, `--list`, and a `--max-msgs 5`
      smoke recording to `.rrd`.
@@ -59,77 +62,88 @@ when `D:\MMAUD` is absent and the repo-local root is empty; sensor bags stay dis
    `src/thesis/antiuav/index.py` -> `scripts/antiuav/sqlite_index.py`): the matching
    `src/thesis/mmaud/` modules and a `scripts/mmaud/sqlite_index.py` runner, with the
    index db under the MMAUD data root.
-4. **Analyse MMAUD data**: notebooks in `notebooks/mmaud/` to visualise all
+4. **Torch dataset for MMAUD**: `src/thesis/mmaud/dataset.py` over the sqlite index,
+   same shape as `src/thesis/antiuav/dataset.py` (dict samples, views).
+5. **Torch dataloader for MMAUD**: a `scripts/mmaud/` runner on the shared
+   `make_dataloader(...)` factory (this item, below).
+
+## Data analysis
+
+6. **Analyse MMAUD data**: notebooks in `notebooks/mmaud/` to visualise all
    modalities and the ground truth; look at the preprocessing steps the creators
    mention and at potential augmentation.
    - Calibration / cleaning / preparation check: decide whether MMAUD needs more
      calibration (official camera YAMLs and reports in `calibration/`, plus
      `V2_V3/ground_truth/calibration.bag`), cleaning or preparation beyond the
-     creators' own preprocessing steps before indexing.
-5. **Torch dataset for MMAUD**: `src/thesis/mmaud/dataset.py` over the sqlite index,
-   same shape as `src/thesis/antiuav/dataset.py` (dict samples, views).
-6. **Torch dataloader for MMAUD**: a `scripts/mmaud/` runner on the shared
-   `make_dataloader(...)` factory (item 7).
-
-## Next
-
-7. **Shared `make_dataloader(...)`** in its own module (e.g. `src/thesis/dataloader.py`):
-   one factory (batch_size, shuffle, num_workers, pin_memory on cuda; dict samples
-   already work with the default collate). Use it in all new code; do not retrofit
-   existing scripts (`scripts/antiuav/manual_dataloader.py`, `src/thesis/antiuav/extract.py`
-   keep their hand-rolled `DataLoader(...)` calls).
+     creators' own preprocessing steps before indexing. Time sync, noise, axis
+     calibration.
+   - Split check: which clips belong to the same recording, whether train/val/test
+     overlap in recording, row counts (GT/test files vs sequences), and the
+     "official" split (UG2+ clips likely share source recordings; test GT possibly
+     released, GitHub issue ntu-aris/MMAUD #64). The split decision lives here.
 
 ## Modeling (MMAUD experts + fusion)
 
-The multimodal model plan, in pipeline order: prior art and reference code first,
-then augmentation and the uncertainty heads, then one expert per modality, then
-per-expert evaluation, ablations, fusion and the baseline comparison.
+Pipeline order per the 10 Dec meeting with Arun: prior art and reference code first,
+then uncertainty heads, then one unaugmented expert per modality (RGB first) and its
+baseline error analysis, then augmentation (picked by that error analysis), per-expert
+evaluation, ablations, fusion and the baseline comparison.
 
-8. **Prior renditions and reference implementations**: determine how previous
+7. **Prior renditions and reference implementations**: determine how previous
    renditions trained on MMAUD and related multimodal UAV-detection data (papers,
-   example GitHub pages); copy the working implementations and find pretrained
+   example GitHub pages; splits etc., split by sequence, adverse conditions already
+   for the ablation study); copy the working implementations and find pretrained
    weights to start from (`model_weights/`).
-9. **Augmentation setup per modality**: design the augmentation pipeline for the
-   modalities (stereo RGB, audio, lidar, radar) on top of the MMAUD dataset views.
-10. **Uncertainty on the detection heads**: add uncertainty estimates to the
-   detection heads (per-modality and fused).
-11. **Expert: stereo RGB** - train the stereo RGB expert.
-12. **Expert: audio** - train the audio expert (four WAV channels per sequence).
-13. **Expert: lidar** - figure out the lidar expert (both LiDARs; radar as a
-    possible additional expert).
-14. **Per-expert test results**: evaluate each expert on the test split and record
-    results in `experiments/`.
+8. **Uncertainty on the detection heads**: add uncertainty estimates to the
+   detection heads, per-modality and fused (Gaussian for localization, Suttorp-style
+   for classification; DBF-style usage like Suttorp, weighted averaging for
+   localization if nothing better; calibration judges it).
+9. **Expert: stereo RGB** (unaugmented baseline first, YOLO-based) - train the
+   stereo RGB expert.
+10. **Expert: audio** - train the audio expert (four WAV channels per sequence;
+    CNN with a temporal component, probably on a spectrogram).
+11. **Expert: lidar** - figure out the lidar expert (both LiDARs; radar as a
+    possible additional expert; data seems to already be point clouds, non-DL noise
+    filtering looks promising).
+12. **Per-expert test results**: evaluate each expert on the test split and record
+    results in `experiments/` (final deliverable is a score table, one column early
+    is safer given the time).
+
+## After the first experiments
+
+13. **Augmentation setup per modality**: design the augmentation pipeline for the
+    modalities (stereo RGB, audio, lidar, radar) on top of the MMAUD dataset views
+    (RGB/audio seem doable, live audio noise; lidar: drop points or shift apparent
+    distance). Comes after the unaugmented baselines and their error analysis, which
+    picks the augmentations; ablations then compare augmentation in/out of training
+    and the effect on uncertainty. Adverse conditions are part of this.
+14. **Repo clean-up** (grouped, was Later items 18-22):
+    - Config decision: `config/default.json` vs the `Config` dataclass
+      (`src/thesis/config.py`) are not wired together (nothing loads the json;
+      `data_name` default disagrees: dataclass `"boxes"` vs json `"visible"`).
+      Decide: add `Config.from_json(config_path)` and use the json as the default
+      run config, or drop `config/default.json` and construct `Config` from kwargs
+      only. Decide before wiring more CLIs to `Config`.
+    - Suggested `src/thesis/utils/` additions: `boxes.py` (box format conversions
+      xywh <-> xyxy, centers; currently re-implemented in `transforms.py` and the
+      alignment notebooks), `plotting.py` (RGB/IR overlay + GT/prediction box
+      drawing, duplicated across `notebooks/antiuav/check.ipynb`,
+      `check_alignment.ipynb`, `predict_thermal_edtc.ipynb`), `logging.py` (run
+      logging into `logs/`; the repo currently uses `print` only).
+    - Use `experiments/` and `logs/` for run outputs (not gitignored: an accidental
+      commit would track them; revisit upon starting logs and experiments).
+      `src/thesis/utils/git.py` (`check_git_status`) is there to tag runs with
+      the commit hash ("dirty-" prefix on uncommitted changes).
+    - Remove or actually use the dead helpers in `src/thesis/antiuav/preprocess.py`:
+      `Sequence.window()` and `Frame.resize()` (the time-shift idea now lives in `--shift`).
+    - Tests run in both data-access modes (follows from the data access rule in
+      README / `src/thesis/paths.py`): every script and notebook test must pass with
+      `MMAUD_DATA_DIR` populated on disk and with the on-the-fly Hugging Face fallback
+      (tiny fixture files or a mocked `huggingface_hub`, so no full dataset is needed).
 15. **Ablation training and testing setup**: ablation runs (modality subsets,
-    uncertainty on/off) with the same train/test protocol as the experts.
-16. **Fusion**: implement the multimodal fusion and get the results for it.
+    uncertainty on/off, augmentation in/out) with the same train/test protocol as the
+    experts; includes the normal per-expert setup.
+16. **Fusion**: implement the multimodal decision-level fusion and get the results for it.
 17. **Feature-fusion baseline**: reproduce the feature-fusion baseline as the
-    comparison for the fusion results.
-
-## Later
-
-18. **Config decision**: `config/default.json` vs the `Config` dataclass (`src/thesis/config.py`)
-   are not wired together (nothing loads the json; `data_name` default disagrees:
-   dataclass `"boxes"` vs json `"visible"`). Decide: add `Config.from_json(config_path)`
-   and use the json as the default run config, or drop `config/default.json` and
-   construct `Config` from kwargs only. Decide before wiring more CLIs to `Config`.
-
-19. Suggested `src/thesis/utils/` additions
-   - `boxes.py`: box format conversions (xywh <-> xyxy, box centers), currently
-     re-implemented in `transforms.py` and the alignment notebooks.
-   - `plotting.py`: RGB/IR overlay + GT/prediction box drawing, duplicated across
-     `notebooks/antiuav/check.ipynb`, `notebooks/antiuav/check_alignment.ipynb`,
-     `notebooks/antiuav/predict_thermal_edtc.ipynb`.
-   - `logging.py`: run logging into `logs/` (the repo currently uses `print` only).
-
-20. Use `experiments/` and `logs/` for run outputs (not gitignored: an accidental
-   commit would track them; revisit upon starting logs and experiments).
-   `src/thesis/utils/git.py` (`check_git_status`) is there to tag runs with
-   the commit hash ("dirty-" prefix on uncommitted changes).
-
-21. Remove or actually use the dead helpers in `src/thesis/antiuav/preprocess.py`:
-   `Sequence.window()` and `Frame.resize()` (the time-shift idea now lives in `--shift`).
-
-22. **Tests run in both data-access modes** (follows from the data access rule in
-   README / `src/thesis/paths.py`): every script and notebook test must pass with
-   `MMAUD_DATA_DIR` populated on disk and with the on-the-fly Hugging Face fallback
-   (tiny fixture files or a mocked `huggingface_hub`, so no full dataset is needed).
+    comparison for the fusion results (preferably multiple baselines, highest
+    priority is the feature-fusion one).

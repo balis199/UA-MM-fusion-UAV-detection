@@ -27,11 +27,11 @@ All upcoming MMAUD scripts and notebooks read files through `mmaud_path()` (or
 Selected sequence: `set_sequence()` / `get_sequence()` persist the active sequence
 to `SELECTED_SEQUENCE_FILE` under `MMAUD_DATA_DIR`, read back through
 `thesis.paths.join` like any other dataset file. `mmaud_files()` applies it, so
-downstream tasks (e.g. the rosbag replayer, TODO.md item 2) only show that
+downstream tasks (e.g. the rosbag replayer) only show that
 sequence instead of all sequences. Set it with `scripts/mmaud/select_sequence.py`.
 Pass `sequence=ALL` to the listing helpers to ignore the saved selection.
 
-Tests must cover both modes (TODO.md item 22): a populated local MMAUD_DATA_DIR
+Tests must cover both modes: a populated local MMAUD_DATA_DIR
 and the on-the-fly HF fallback (tiny fixtures or a mocked huggingface_hub).
 """
 
