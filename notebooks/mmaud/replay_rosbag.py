@@ -43,6 +43,8 @@ def _(mo):
 
 @app.cell
 def _(available_recordings, mo):
+    import psutil
+
     recordings = available_recordings()
     rec_select = mo.ui.dropdown(
         options={p.name: str(p) for p in recordings},
@@ -50,27 +52,81 @@ def _(available_recordings, mo):
         label="existing recording (.rrd)",
     )
     open_button = mo.ui.run_button(label="open in Rerun")
+    build_button = mo.ui.run_button(label="build detail window")
+    start_input = mo.ui.number(value=0.0, label="start (s)")
+    duration_input = mo.ui.number(value=30.0, label="duration (s)")
+    # viewer memory limit: 75% of physical RAM (T11); warn when the recording is bigger
+    mem_limit_bytes = int(psutil.virtual_memory().total * 0.75)
+    selected = next((p for p in recordings if p.name == rec_select.value), None)
+    size_gb = selected.stat().st_size / 1e9 if selected else 0.0
+    limit_gb = mem_limit_bytes / 1e9
+    warn = (
+        f" WARNING: {size_gb:.2f} GB > viewer limit {limit_gb:.1f} GB "
+        "(75% of RAM); the viewer will drop the oldest data"
+        if size_gb > limit_gb
+        else ""
+    )
+    overview = [p for p in recordings if p.name.endswith("_overview.rrd")]
+    detail = [p for p in recordings if not p.name.endswith("_overview.rrd")]
     mo.vstack(
         [
             mo.hstack([rec_select, open_button]),
+            mo.md(f"selected: {size_gb:.2f} GB; viewer --memory-limit {limit_gb:.1f} GB{warn}"),
             mo.md(
-                f"{len(recordings)} recording(s) found at the expected location(s)"
+                f"{len(overview)} overview + {len(detail)} detail recording(s) at the expected "
+                "location(s)"
                 if recordings
                 else "no recordings yet: run scripts/mmaud/build_recording.py --sequence SEQ"
             ),
+            mo.hstack([start_input, duration_input, build_button]),
+            mo.md(
+                "build detail window: needs O3 derived files "
+                "(scripts/mmaud/extract_sequence.py --sequence SEQ)"
+            ),
         ]
     )
-    return open_button, rec_select
+    return (
+        build_button,
+        duration_input,
+        mem_limit_bytes,
+        open_button,
+        rec_select,
+        start_input,
+    )
 
 
 @app.cell
-def _(open_button, rec_select):
+def _(mem_limit_bytes, open_button, rec_select):
     import subprocess
 
     if open_button.value and rec_select.value:
-        # open the existing .rrd in the Rerun viewer (detached, like rr.spawn)
-        subprocess.Popen(["rerun", rec_select.value])
+        # open the existing .rrd in the Rerun viewer (detached, like rr.spawn),
+        # with an explicit memory limit so big recordings do not OOM the viewer
+        subprocess.Popen(
+            ["rerun", "--memory-limit", f"{mem_limit_bytes / 1e9:.1f}GB", rec_select.value]
+        )
     return (subprocess,)
+
+
+@app.cell
+def _(build_button, duration_input, start_input):
+    import time
+
+    from thesis.mmaud.data import get_sequence
+    from thesis.mmaud.record_derived import record_detail
+    from thesis.paths import MMAUD_DATA_DIR
+
+    if build_button.value:
+        seq = get_sequence()
+        out = (
+            Path(MMAUD_DATA_DIR)
+            / "replay"
+            / f"{seq}_detail_{start_input.value:.0f}s_{duration_input.value:.0f}s.rrd"
+        )
+        t0 = time.perf_counter()
+        record_detail(seq, start_input.value, duration_input.value, out)
+        print(f"detail recording -> {out} in {time.perf_counter() - t0:.1f} s")
+    return (Path,)
 
 
 @app.cell

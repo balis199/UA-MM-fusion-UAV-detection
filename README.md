@@ -10,14 +10,13 @@ Project structure adapted from am00ma/thesis-template.
 - **Data pipeline is done**: the Anti-UAV RGB-T videos are cut up into per-frame PNGs (`data/Anti-UAV-RGBT/processed/`) and indexed into a SQLite database (`index.db`) that maps every frame to its ground-truth box, drone-presence flag and adverse-condition tags.
 - **A PyTorch dataloader now exists**: `src/thesis/antiuav/dataset.py` (`AntiUAVFrames`) joins the `frames_rgb` / `frames_thermal` index tables on `(sequence, frame_id)` and yields aligned RGB-T frame-pair samples (images, per-modality GT boxes, drone flag, condition one-hots). `scripts/antiuav/manual_dataloader.py` iterates batches of it as a manual smoke test (the shared `make_dataloader(...)` factory for new code is planned next).
 - **Modality alignment was explored and ruled out**: the RGB and IR ground-truth boxes themselves disagree, so pixel-level alignment of the two streams is not feasible to rely on. Current direction is **unaligned fusion**; "disagreement uncertainty" cannot be separated from GT disagreement, so it is not very explorable.
-- **Model side is in early stages**: YOLOv5/UNet loading via `torch.hub` (`models.py`) and a feature-extraction loop over the Anti-UAV frames (`antiuav/extract.py`) exist, plus a YOLOv5s checkpoint (`model_weights/edtc_yolov5s.pt`) and `notebooks/antiuav/predict_thermal_edtc.ipynb` with first thermal predictions from that checkpoint. There is no fusion model, training loop or evaluation yet (`eval.py` and `metrics.py` are placeholders).
+- **Model side is in early stages**: YOLOv5/UNet loading via `torch.hub` (`models.py`) and a feature-extraction loop over the Anti-UAV frames (`antiuav/extract.py`) exist, plus a YOLOv5s checkpoint (`model_weights/edtc_yolov5s.pt`) and `notebooks/antiuav/predict_thermal_edtc.ipynb` with first thermal predictions from that checkpoint. There is no fusion model, training loop or evaluation yet.
 
 ## Repository layout
 
 ```
 ├── TODO.md                             # prioritized next steps (mirrored by the Obsidian todo board)
 ├── deprecated/                         # retired Anti-UAV plan docs (DATALOADER.md, OVERVIEW.md), kept as history
-├── config/default.json                 # default run configuration (not loaded into Config yet)
 ├── model_weights/                      # model checkpoints (untracked)
 │   └── edtc_yolov5s.pt                 #   YOLOv5s DetectionModel weights (~16 MB)
 ├── data/Anti-UAV-RGBT/                 # dataset root (gitignored, ~30 GB, NOT in the repo)
@@ -57,7 +56,6 @@ Project structure adapted from am00ma/thesis-template.
     ├── config.py                       # Config dataclass: data + model (yolo/unet) settings
     ├── transforms.py                   # default image transform + YOLO NMS box post-processing (sample for custom transforms)
     ├── models.py                       # load_model(): yolov5 (ultralytics) / unet (brain-segmentation-pytorch) via torch.hub
-    ├── eval.py, metrics.py             # placeholders for the upcoming evaluation
     ├── utils/                          # sqlite helpers (db.py), generic DataFrameDataset base with views
     │                                   #   (dataset.py), git status helper (git.py), json helpers (json_io.py)
     ├── mmaud/                          # MMAUD data access (dataset-specific)
@@ -72,7 +70,7 @@ Project structure adapted from am00ma/thesis-template.
 
 ### Generic vs dataset-specific
 
-- Generic, shared by all datasets: `src/thesis/paths.py`, `config.py`, `transforms.py`, `models.py`, `eval.py`, `metrics.py`, `src/thesis/utils/`, the planned `src/thesis/dataloader.py` (`make_dataloader`) and `scripts/serve_datasette.py`.
+- Generic, shared by all datasets: `src/thesis/paths.py`, `config.py`, `transforms.py`, `models.py`, `src/thesis/utils/`, the planned `src/thesis/dataloader.py` (`make_dataloader`) and `scripts/serve_datasette.py`.
 - Dataset-specific, in per-dataset folders named after the dataset: `src/thesis/antiuav/`, `scripts/antiuav/`, `notebooks/antiuav/`, `data/Anti-UAV-RGBT/` (the retired plan docs live in `deprecated/`).
 - A new dataset (next: MMAUD) gets its own `src/thesis/<dataset>/`, `scripts/<dataset>/`, `notebooks/<dataset>/` folders plus a dataset-root constant in `src/thesis/paths.py` (e.g. `MMAUD_DATA_DIR`); it reuses the generic modules above and follows the same pipeline shape (preprocess -> sqlite index -> torch Dataset over the index with views).
 
@@ -218,19 +216,45 @@ before building the index.
 
 `scripts/mmaud/build_recording.py` builds a sequence's bags (sensor + ground truth) into
 `MMAUD_DATA_DIR/replay/<sequence>.rrd` when the external disk is connected (recordings are
-multi-GB, so they stay off the repo drive), else `outputs/mmaud/<sequence>.rrd`, and opens
-the Rerun viewer (`--no-spawn` to skip; default
-sequence is the saved selection, `--sequence ALL` ignores it). Recordings are built ahead
+multi-GB, so they stay off the repo drive), else `outputs/mmaud/<sequence>.rrd`. The
+viewer is NOT spawned by default; `--spawn` opens it after the build. The default
+sequence is the saved selection, `--sequence ALL` ignores it. A full-sequence build
+without the external disk fails instead of writing multi-GB files onto the repo drive. Recordings are built ahead
 of time and expected at `MMAUD_DATA_DIR/replay/<sequence>.rrd` (or `outputs/mmaud/` without
 the external disk); the marimo UI lists those existing files and opens them. Only bags complete on disk
 under `MMAUD_DATA_DIR` are read (`bag_status == "ok"`); split/missing bags are skipped with
 a message. Options: `--list` (topics/counts/duration, no viewer), `--topics`, `--start` /
-`--duration` (seconds), `--max-msgs`, `--point-stride`, `--image-scale`, `--output`.
-Topic mapping: Image/CompressedImage -> `rr.Image`, PointCloud2/PointCloud ->
+`--duration` (seconds), `--max-msgs`, `--point-stride`, `--image-scale`, `--image-jpeg` /
+`--no-image-jpeg`, `--jpeg-quality`, `--output`, `--profile`, `--jpeg-workers`,
+`--prefetch-workers`, `--prefetch-ahead`, `--normal-priority` (opt out of below-normal
+priority). Builds run at below-normal process priority by default
+(Task Manager shows "Below normal") and only pre-decompress the chunks inside the
+`--start`/`--duration` window, so short windows are quick even on the 12-55 GB bags.
+Measured build numbers (m30s2, this laptop): docs/benchmarks.md. Scheduled chunks are
+patched with a wait-for-future decompressor, so no chunk is ever decompressed twice. The prefetcher counts every held chunk (pending +
+patched) against `--prefetch-ahead`, reads compressed bytes in its worker threads, and
+the main thread flushes the recording every ~256 MB of logged bytes; livox CustomMsg
+packets are parsed as raw numpy records and JPEG encoding runs on `--jpeg-workers`
+threads, so the main thread only waits on messages and logs. `--profile` prints a
+per-stage timing table, peak RSS and per-topic message counts at the end. `/audio*`
+topics are excluded by default (the same PCM ships as `V2_V3/audio/<seq>/*.wav`, which
+are attached to the recording as playable `rr.AssetAudio` instead, `--no-wav` to skip);
+when selected via `--topics /audio...`, PCM is streamed to a WAV next to the .rrd per
+message instead of buffered in RAM. Raw Image messages are logged as JPEG by default
+(`--no-image-jpeg` for lossless). Topic mapping: Image/CompressedImage ->
+`rr.EncodedImage` (JPEG) or `rr.Image`, PointCloud2/PointCloud ->
 `rr.Points3D` (strided, intensity-colored), PoseStamped -> `rr.Transform3D` + position
-track, TFMessage -> `rr.Transform3D`; audio and livox CustomMsg packets are skipped.
+track, TFMessage -> `rr.Transform3D`; bag audio (when selected via `--topics /audio...`)
+is written as a WAV next to the .rrd. `bag_info()` results are cached as JSON under
+`MMAUD_DATA_DIR/replay/.cache/` (keyed by path, size, mtime) so repeated `--list` calls
+do not re-parse the bag index. A full-sequence build without the external disk fails
+instead of writing multi-GB files onto the repo drive (pass `--output` on D:).
 The marimo UI (`notebooks/mmaud/replay_rosbag.py`) lists the existing `.rrd` files at the
-expected location and opens them in the viewer; building is done by the script above.
+expected location, shows each recording's size against the viewer memory limit (75% of
+RAM) and opens the selected one with `rerun --memory-limit`; building is done by the
+script above. Extracted per-sequence files (JPEG frames + parquet for lidar/radar/ground
+truth) live under `D:\MMAUD\derived\<seq>\` and are built by
+`scripts/mmaud/extract_sequence.py`.
 
 ### Data access: disk vs on-the-fly Hugging Face
 
@@ -273,14 +297,14 @@ once on `D:\MMAUD`).
 
 ## Configuration
 
-The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/name/split/frac/seed/batch size and the model (`yolov5s` with pretrained weights, or `unet`). `config/default.json` mirrors these but is **not loaded by any code yet**; wiring it up (or dropping it) is still open. The dataloader path does not use `Config`: it takes its kwargs directly on `AntiUAVFrames`.
+The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/split/frac/seed/batch size and the model (`yolov5s` with pretrained weights, or `unet`), constructed from kwargs. The dataloader path does not use `Config`: it takes its kwargs directly on `AntiUAVFrames`.
 
 ## Notes / known quirks
 
 - The template's toy-dataset code was removed/rewired: `src/thesis/data.py` (targeted a nonexistent `data/boxes` index) is deleted; `src/thesis/antiuav/extract.py` now runs over `AntiUAVFrames`. The Anti-UAV data flow is `antiuav/preprocess.py` -> `antiuav/index.py` -> `index.db` -> `antiuav/dataset.py`.
-- `src/thesis/eval.py` and `metrics.py` are placeholders for the upcoming evaluation; `experiments/` and `logs/` are reserved for run outputs but not gitignored (an accidental commit would track them; revisit upon starting logs and experiments).
+- `experiments/` and `logs/` are reserved for run outputs and are gitignored.
 - No console script is installed: run the CLIs directly, e.g. `uv run python scripts/antiuav/manual_dataloader.py --split val`. (Distribution name: `ua-mm-fusion-uav-detection`; import package: `thesis`.)
-- `data/`, `outputs/`, `model_weights/`, `.venv/`, `uv.lock` and caches are gitignored; only code, config, docs and notebooks are tracked. `experiments/` and `logs/` are reserved for run outputs but not gitignored: an accidental commit would track their contents (revisit upon starting logs and experiments).
+- `data/`, `outputs/`, `model_weights/`, `experiments/`, `logs/`, `.venv/`, `uv.lock` and caches are gitignored; only code, docs and notebooks are tracked.
 - Line endings are pinned in `.gitattributes` (git: LF in the repo, CRLF in the working tree) and `.editorconfig` (editor: same, LF for `*.ipynb`). Tools that rewrite whole files (e.g. `uv add`, `sed -i`) emit LF; git converts back to CRLF on the next checkout, so don't "fix" a file to CRLF by hand.
 
 ## Branches

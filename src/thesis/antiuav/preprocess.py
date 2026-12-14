@@ -34,10 +34,6 @@ class Frame:
     sequence_id: str
     modality: str
 
-    @property
-    def shape(self) -> tuple[int, ...]:
-        return self.image.shape
-
     def resize(self, size: tuple[int, int]) -> Frame:
         """Return a resized copy; ``size`` is (width, height) as in cv2."""
         resized = cv2.resize(self.image, size, interpolation=cv2.INTER_AREA)
@@ -138,13 +134,6 @@ class Sequence:
             image=image, frame_id=frame_id, sequence_id=self.sequence_id, modality=modality
         )
 
-    def window(self, modality: str, start: int, length: int, shift: int = 0) -> list[Frame]:
-        """Time-shifted window of frames at indices ``start+shift .. start+shift+length-1``."""
-        if length < 1:
-            raise ValueError("length must be positive")
-        offsets = tqdm(range(length), desc=f"{self.sequence_id}/{modality} window", unit="frame")
-        return [self.frame(modality, start + shift + offset) for offset in offsets]
-
     def cutup(
         self,
         modality: str,
@@ -157,6 +146,11 @@ class Sequence:
         if step < 1:
             raise ValueError("step must be positive")
         count = self.frame_count(modality)
+        if start + shift < 0 or start + shift >= count:
+            raise ValueError(
+                f"start+shift={start + shift} outside [0, {count}) frames of "
+                f"{self.sequence_id}/{modality}"
+            )
         frame_ids = range(start + shift, count, step)
         print(
             f"{self.sequence_id}/{modality}: cutting up {len(frame_ids)} frames "

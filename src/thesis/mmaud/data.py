@@ -147,6 +147,12 @@ def _repo_files(repo_id: str = REPO_ID) -> list[str]:
         return _disk_files()
 
 
+@lru_cache(maxsize=4)
+def _repo_file_set(repo_id: str = REPO_ID) -> frozenset[str]:
+    """The repo listing as a set, cached alongside `_repo_files` (83k+ entries)."""
+    return frozenset(_repo_files(repo_id))
+
+
 def _all_files(*, sequence: str | None = None, repo_id: str = REPO_ID) -> list[str]:
     """All dataset-relative file paths (HF listing, disk fallback), filtered by
     ``sequence`` when given."""
@@ -238,16 +244,19 @@ def mmaud_bags(
     return sorted(bags)
 
 
-def bag_status(relative: str | Path, *, repo_id: str = REPO_ID) -> str:
+def bag_status(
+    relative: str | Path, *, repo_id: str = REPO_ID, repo_files: frozenset[str] | None = None
+) -> str:
     """Status of a bag: ``"ok"`` when the assembled bag file exists under
     `MMAUD_DATA_DIR`; ``"split"`` when it is distributed as parts (a `<bag>.parts.json`
     manifest exists but the assembled bag is not on disk - reassemble with the dataset's
     `reassemble_bag.py`); ``"missing"`` when it is in the HF repo but not downloaded;
-    ``"unknown"`` otherwise."""
+    ``"unknown"`` otherwise. Pass `repo_files` (a cached set) when checking many bags."""
     rel = _posix(relative)
     if join(MMAUD_DATA_DIR, rel).is_file():
         return "ok"
-    repo_files = set(_repo_files(repo_id))
+    if repo_files is None:
+        repo_files = _repo_file_set(repo_id)
     if f"{rel}.parts.json" in repo_files or join(MMAUD_DATA_DIR, f"{rel}.parts.json").is_file():
         return "split"
     if rel in repo_files:
@@ -260,10 +269,22 @@ def disk_sequences(*, repo_id: str = REPO_ID) -> list[str]:
     (assembled `.bag` present; split bags like `m3e` count as unavailable until
     reassembled). This is what the replayer UI offers for selection - HF-only sequences
     would stall on multi-GB downloads."""
+    repo_files = _repo_file_set(repo_id)
+    all_files = _repo_files(repo_id)
     out = []
     for seq in list_sequences(repo_id=repo_id):
-        bags = [b for b in mmaud_bags(seq, kind="rosbag", repo_id=repo_id) if b.endswith(".bag")]
-        if bags and all(bag_status(b, repo_id=repo_id) == "ok" for b in bags):
+        bags = [
+            f
+            for f in all_files
+            if _matches_sequence(f, seq)
+            and "/rosbag/" in f
+            and ".bag" in f
+            and _BAG_NAME_RE.sub("", f.rsplit("/", 1)[-1]) not in _NON_SEQUENCE_BAGS
+            and f.endswith(".bag")
+        ]
+        if bags and all(
+            bag_status(b, repo_id=repo_id, repo_files=repo_files) == "ok" for b in bags
+        ):
             out.append(seq)
     return sorted(out)
 

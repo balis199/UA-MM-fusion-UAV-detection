@@ -14,6 +14,7 @@ Examples:
     uv run python scripts/mmaud/fetch_sequence.py m30s2 --max-frames-per-modality 0   # no frame files
     uv run python scripts/mmaud/fetch_sequence.py Avata --dry-run       # list only, download nothing
     uv run python scripts/mmaud/fetch_sequence.py m3e --include-rosbag  # 55 GB, loud warning
+    # (the sequence is a positional argument, not --sequence)
 """
 
 from __future__ import annotations

@@ -25,8 +25,6 @@ def save_json(
     for k, v in new_data.items():
         if isinstance(v, Path):
             new_data[k] = str(v)
-        else:
-            new_data[k] = v
 
     # Save to json
     text = json.dumps(new_data, indent=4)

@@ -21,13 +21,12 @@ def save_db(
 ) -> None:
     """Save DataFrame to sqlite3 db as specified table.
     NOTE : default behaviour is to replace the table if it exists."""
-    conn = sqlite3.connect(str(db_path))
-
     if len(df.columns) == 0:
         print(f"Cannot save empty df ->\n{df}")
         return
 
-    df.to_sql(table, conn, if_exists=if_exists, index=index)
+    with sqlite3.connect(str(db_path)) as conn:
+        df.to_sql(table, conn, if_exists=if_exists, index=index)
     if verbose:
         print(df)
         print(df.columns)
@@ -38,10 +37,13 @@ def load_db(
     db_path: Path | str,
     table: str,
     verbose: bool = False,
+    where: str | None = None,
 ) -> pd.DataFrame:
-    """Read sqlite3 db, return all rows from specified table."""
-    conn = sqlite3.connect(str(db_path))
-    df = pd.read_sql_query(f"SELECT * from '{table}'", conn)
+    """Read sqlite3 db, return rows from the table, optionally filtered by a SQL
+    `where` clause (without the WHERE keyword), e.g. `where="split = 'val'"`."""
+    query = f"SELECT * from '{table}'" + (f" WHERE {where}" if where else "")
+    with sqlite3.connect(str(db_path)) as conn:
+        df = pd.read_sql_query(query, conn)
     if verbose:
         print(df)
         print(df.columns)

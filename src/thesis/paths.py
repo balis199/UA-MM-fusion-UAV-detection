@@ -1,6 +1,9 @@
 """Single source of truth for repo paths, plus a helper for dataset-relative paths.
 
-Generic dirs (DATA_DIR, OUTPUT_DIR, CONFIG_DIR, MODEL_WEIGHTS_DIR) plus one
+Set MMAUD_DATA_DIR (and any other env override) before importing this module;
+the constants are resolved once at import time and later env changes have no effect.
+
+Generic dirs (DATA_DIR, OUTPUT_DIR, MODEL_WEIGHTS_DIR) plus one
 dataset-root constant per dataset (ANTI_UAV_DATA_DIR, MMAUD_DATA_DIR). All
 directory constants are anchored at REPO_ROOT, so they resolve correctly
 regardless of the working directory the
@@ -32,7 +35,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 DATA_DIR = REPO_ROOT / "data"
 OUTPUT_DIR = REPO_ROOT / "outputs"
-CONFIG_DIR = REPO_ROOT / "config"
 MODEL_WEIGHTS_DIR = REPO_ROOT / "model_weights"
 # Anti-UAV RGB-T dataset root (paused for now, see README "Current status")
 ANTI_UAV_DATA_DIR = DATA_DIR / "Anti-UAV-RGBT"

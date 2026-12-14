@@ -1,6 +1,8 @@
 # datasets, outputs
 /data
 /outputs
+/experiments
+/logs
 
 # model weights (large checkpoints, e.g. model_weights/edtc_yolov5s.pt)
 /model_weights/

@@ -110,12 +110,12 @@ class AntiUAVFrames(DataFrameDataset):
         self.thermal_transform = thermal_transform if thermal_transform is not None else transform
         self.thermal_channels = thermal_channels
 
-        rgb = load_db(db_path, "frames_rgb")
-        thermal = load_db(db_path, "frames_thermal")
-        rgb = rgb[rgb["split"] == split].rename(columns={"path": "rgb_path"})
+        rgb = load_db(db_path, "frames_rgb", where=f"split = '{split}'").rename(
+            columns={"path": "rgb_path"}
+        )
         # keep the thermal gt boxes too: they live in the thermal image's own pixel
         # coordinates (e.g. 640x512 vs 1920x1080 for rgb)
-        thermal = thermal[thermal["split"] == split][
+        thermal = load_db(db_path, "frames_thermal", where=f"split = '{split}'")[
             ["sequence", "frame_id", "path", "gt_x", "gt_y", "gt_w", "gt_h"]
         ].rename(
             columns={

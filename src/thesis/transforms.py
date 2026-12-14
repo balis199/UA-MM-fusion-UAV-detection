@@ -55,7 +55,7 @@ class NMSYoloBoxes(v2.Transform):
 
         filtered = []
         for idx, features in zip(range(len(inpt)), inpt, strict=True):
-            boxes = features[:, :4]  # xyhw
+            boxes = features[:, :4]  # cx, cy, w, h
             scores = features[:, 4]
 
             # First threshold
