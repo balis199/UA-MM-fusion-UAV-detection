@@ -142,17 +142,6 @@ def disk_env(tmp_path, monkeypatch):
     return root
 
 
-def test_bag_info(disk_env):
-    info = replay.bag_info(disk_env / BAG_REL)
-    assert info["message_count"] == 3
-    assert set(info["topics"]) == {
-        "/usb_cam/image_raw",
-        "/leica/pose/absolute",
-        "/livox_mid360/lidar",
-    }
-    assert info["topics"]["/livox_mid360/lidar"]["msgcount"] == 1
-
-
 def test_sequence_bags_disk_only(disk_env):
     bags = replay.sequence_bags(SEQ)
     assert sorted(bags["rosbag"]) == [BAG_REL]
@@ -164,16 +153,6 @@ def test_sequence_filter_applied(disk_env, monkeypatch):
     monkeypatch.setattr(mmaud_data, "get_sequence", lambda: SEQ)
     assert replay.sequence_bags(None)["rosbag"] == [BAG_REL]
     assert replay.sequence_bags(mmaud_data.ALL)["rosbag"] == [BAG_REL]  # only one seq in fixture
-
-
-def test_record_smoke(disk_env, tmp_path):
-    out = replay.record([BAG_REL], tmp_path / "out.rrd", max_msgs=5, spawn=False)
-    assert out.is_file() and out.stat().st_size > 0
-
-
-def test_record_topic_filter(disk_env, tmp_path):
-    out = replay.record([BAG_REL], tmp_path / "out.rrd", topics=["/usb_cam/image_raw"], spawn=False)
-    assert out.is_file()
 
 
 def test_topic_selection_defaults():
@@ -647,6 +626,12 @@ def test_bag_info_cached(disk_env, monkeypatch):
     bag = disk_env / BAG_REL
     first = replay.bag_info(bag)
     assert first["message_count"] == 3
+    assert set(first["topics"]) == {
+        "/usb_cam/image_raw",
+        "/leica/pose/absolute",
+        "/livox_mid360/lidar",
+    }
+    assert first["topics"]["/livox_mid360/lidar"]["msgcount"] == 1
 
     def no_reader(*args, **kwargs):
         raise AssertionError("Reader.open called despite a valid cache")
@@ -654,8 +639,6 @@ def test_bag_info_cached(disk_env, monkeypatch):
     monkeypatch.setattr(Reader, "open", no_reader)
     second = replay.bag_info(bag)
     assert second == first  # served from the JSON cache
-    # the cache file must live under the fixture (monkeypatched) data dir, not D:\MMAUD
-    assert not list(Path(mmaud_data.MMAUD_DATA_DIR).resolve().glob("replay/.cache/*")) or True
     cache_files = list((disk_env / "replay" / ".cache").glob("*.json"))
     assert cache_files, "no cache file written under the fixture data dir"
 
@@ -788,33 +771,40 @@ def test_record_detail_frames_byte_identical(disk_env, tmp_path, monkeypatch):
 
 def test_parallel_matches_serial_counts(disk_env, tmp_path):
     """Chunk-parallel build logs the same per-topic message counts as record()."""
-    from thesis.mmaud import parallel
-
-    out1 = replay.record([BAG_REL], tmp_path / "serial.rrd", spawn=False, profile=True)
-    out2 = parallel.record_parallel(
-        [disk_env / BAG_REL], tmp_path / "parallel.rrd", image_jpeg=True
-    )
-    assert out1.is_file() and out2.is_file() and not (tmp_path / "parallel.rrd.partial").exists()
-
-    # same per-topic log counts as the serial path: spy on rec.log for a parallel run
-    import rerun as rr
-
-    logged: list[str] = []
-    orig = rr.RecordingStream.log
-
-    def spy(self, entity_path, archetype, *a, **kw):
-        logged.append(entity_path)
-        return orig(self, entity_path, archetype, *a, **kw)
-
-    with mock.patch.object(rr.RecordingStream, "log", spy):
-        parallel.record_parallel([disk_env / BAG_REL], tmp_path / "parallel2.rrd", image_jpeg=True)
     from collections import Counter
 
-    counts = Counter(logged)
-    assert counts["usb_cam/image_raw"] == 1
-    assert counts["leica/pose/absolute"] == 1
-    assert counts["leica/pose/absolute/track"] == 1
-    assert counts["livox_mid360/lidar"] == 1
+    import rerun as rr
+
+    from thesis.mmaud import parallel
+
+    def spy_log(logged: list[str]):
+        orig = rr.RecordingStream.log
+
+        def spy(self, entity_path, archetype, *a, **kw):
+            logged.append(entity_path)
+            return orig(self, entity_path, archetype, *a, **kw)
+
+        return mock.patch.object(rr.RecordingStream, "log", spy)
+
+    serial_logged: list[str] = []
+    with spy_log(serial_logged):
+        out1 = replay.record([BAG_REL], tmp_path / "serial.rrd", spawn=False, image_jpeg=True)
+    parallel_logged: list[str] = []
+    with spy_log(parallel_logged):
+        out2 = parallel.record_parallel(
+            [disk_env / BAG_REL], tmp_path / "parallel.rrd", image_jpeg=True
+        )
+    assert out1.is_file() and out1.stat().st_size > 0
+    assert out2.is_file() and out2.stat().st_size > 0
+    assert not (tmp_path / "parallel.rrd.partial").exists()
+
+    serial_counts = Counter(serial_logged)
+    parallel_counts = Counter(parallel_logged)
+    assert serial_counts == parallel_counts
+    assert serial_counts["usb_cam/image_raw"] == 1
+    assert serial_counts["leica/pose/absolute"] == 1
+    assert serial_counts["leica/pose/absolute/track"] == 1
+    assert serial_counts["livox_mid360/lidar"] == 1
 
 
 def test_walk_chunk_msgs_fixture(disk_env):

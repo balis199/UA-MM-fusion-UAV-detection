@@ -6,10 +6,13 @@ can read them without touching the multi-GB bz2 bags:
 - camera frames as JPEG files at a fixed quality, plus `frames.parquet`
   (frame index -> timestamp ns),
 - lidar per sensor as Parquet/Arrow (`ts, x, y, z, refl`, zero points dropped),
-- radar and ground truth as Parquet.
+- radar and ground truth as Parquet,
+- one 48 kHz stereo PCM WAV per audio topic under `audio/`, plus `audio.parquet`
+  (per packet: topic, wav, ts_ns, sample_offset, sample_count in WAV frames).
 
 Resumable per modality: finished outputs (listed in `manifest.json`) are skipped on a
-re-run. Reuses the replayer's bounded prefetcher, livox numpy parser and JPEG
+re-run, so a missing audio index backfills audio without touching finished modalities.
+Reuses the replayer's bounded prefetcher, livox numpy parser and JPEG
 pool instead of duplicating them. Extraction parameters and per-topic counts go
 into `manifest.json` next to the files.
 """
@@ -17,6 +20,8 @@ into `manifest.json` next to the files.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -28,6 +33,7 @@ from rosbags.rosbag1 import Reader
 
 from thesis.mmaud.data import bag_status, mmaud_bags, sequence_filter
 from thesis.mmaud.replay import (
+    _MSG_AUDIO,
     _MSG_IMAGE,
     _MSG_LIVOX,
     _MSG_POINTCLOUD,
@@ -35,8 +41,11 @@ from thesis.mmaud.replay import (
     _MSG_POSE_STAMPED,
     DEFAULT_EXCLUDED_TOPICS,
     _encode_jpeg,
+    _is_mp3,
     _livox_layout_ok,
     _livox_raw,
+    _mp3_frame_header,
+    _mp3_to_wav,
     _pointcloud,
     _pointcloud2,
     _Prefetcher,
@@ -79,8 +88,6 @@ def extract_sequence(
 
     out = derived_dir(seq)
     if clean:
-        import shutil
-
         shutil.rmtree(out, ignore_errors=True)
     (out / "frames").mkdir(parents=True, exist_ok=True)
     manifest_path = out / "manifest.json"
@@ -94,6 +101,14 @@ def extract_sequence(
     window = {"start": start, "duration": duration}
     if manifest.get("window") != window:
         manifest["modalities"] = {}
+        # a changed window invalidates the audio too: drop its outputs so a stale
+        # audio.parquet/WAV pair from the old window is never visible
+        (out / "audio.parquet").unlink(missing_ok=True)
+        audio_dir = out / "audio"
+        if audio_dir.is_dir():
+            for stale in audio_dir.glob("*.wav"):
+                stale.unlink()
+            shutil.rmtree(audio_dir / ".tmp", ignore_errors=True)
     manifest["window"] = window
 
     readers = [Reader(p) for p in paths]
@@ -122,36 +137,193 @@ def extract_sequence(
             start_ns += int(start * 1e9)
         stop_ns = None if duration is None else start_ns + int(duration * 1e9)
 
-        for reader in readers:
-            conns = [
-                c
-                for c in reader.connections
-                if _topic_selected(c.topic, None, set(DEFAULT_EXCLUDED_TOPICS))
-            ]
-            bag_counts = _extract_bag(
-                reader,
-                conns,
-                ts,
-                raw_livox,
-                out,
-                manifest,
-                manifest_path,
-                jpeg_quality,
-                point_stride,
-                prefetch_workers,
-                jpeg_workers,
-                prefetch_ahead,
-                start_ns,
-                stop_ns,
-            )
-            # merge per-bag counts into the manifest instead of overwriting
-            all_counts = manifest.setdefault("counts", {})
-            for topic, n in bag_counts.items():
-                all_counts[topic] = all_counts.get(topic, 0) + n
+        sinks: dict[str, _AudioSink] = {}
+        try:
+            for reader in readers:
+                conns = [
+                    c
+                    for c in reader.connections
+                    # audio topics are included despite the /audio* default exclusion
+                    if _topic_selected(c.topic, None, set(DEFAULT_EXCLUDED_TOPICS))
+                    or c.msgtype == _MSG_AUDIO
+                ]
+                bag_counts = _extract_bag(
+                    reader,
+                    conns,
+                    ts,
+                    raw_livox,
+                    out,
+                    manifest,
+                    manifest_path,
+                    jpeg_quality,
+                    point_stride,
+                    prefetch_workers,
+                    jpeg_workers,
+                    prefetch_ahead,
+                    start_ns,
+                    stop_ns,
+                    sinks,
+                )
+                # merge per-bag counts into the manifest instead of overwriting
+                all_counts = manifest.setdefault("counts", {})
+                for topic, n in bag_counts.items():
+                    all_counts[topic] = all_counts.get(topic, 0) + n
+            # publish the audio index only once every topic's WAV finished and
+            # validated, so readers never see offsets without a complete WAV
+            if sinks:
+                _publish_audio(out, sinks, manifest)
+        except BaseException:
+            for sink in sinks.values():
+                sink.abort()
+            (out / "audio.parquet.part").unlink(missing_ok=True)
+            raise
     finally:
         for r in readers:
             r.close()
     return out
+
+
+_AUDIO_SAMPLE_RATE = 48000
+_AUDIO_CHANNELS = 2
+_AUDIO_SAMPLE_WIDTH = 2  # bytes per sample; one WAV frame = channels * width = 4 bytes
+_MP3_MPEG1_SAMPLES_PER_FRAME = 1152  # Layer III granule size at 48 kHz
+
+
+def _mp3_block_frames(data: bytes) -> int:
+    """WAV frames produced by one MP3 bag packet, counting every complete MPEG
+    Layer III frame in the block (Avata packets carry one 1152-sample frame, but
+    multiple are allowed). Raises on anything else: no offsets are inferred for
+    unsupported layouts (non-MPEG1, non-Layer III, truncated tail, trailing bytes)."""
+    frames = 0
+    offset = 0
+    while offset < len(data):
+        header = _mp3_frame_header(data, offset)
+        if header is None:
+            raise ValueError(f"audio packet is not a clean MPEG Layer III stream at byte {offset}")
+        length, samplerate = header
+        if (data[offset + 1] >> 3) & 0x03 != 0b11:
+            raise ValueError("only MPEG 1 Layer III audio can be mapped to WAV sample offsets")
+        if samplerate != _AUDIO_SAMPLE_RATE:
+            raise ValueError(f"MP3 audio is {samplerate} Hz, expected {_AUDIO_SAMPLE_RATE} Hz")
+        if offset + length > len(data):
+            raise ValueError(f"truncated MP3 frame at byte {offset} (incomplete packet)")
+        frames += _MP3_MPEG1_SAMPLES_PER_FRAME
+        offset += length
+    if offset != len(data):
+        raise ValueError("trailing bytes after the last complete MP3 frame")
+    return frames
+
+
+class _AudioSink:
+    """One audio topic's derived outputs: packets stream to disk (PCM straight into
+    the staged WAV, MP3 into a temp file decoded by ffmpeg at finish), and each
+    packet's (ts_ns, sample_offset, sample_count) is collected for audio.parquet.
+
+    Outputs are staged (`audio/<name>.wav.part` + temp mp3 under `audio/.tmp/`) and
+    only renamed to their final names by `finish()` after the decoded WAV frame count
+    was validated against the cumulative frame count; the caller publishes
+    audio.parquet only when every topic finished."""
+
+    def __init__(self, out: Path, topic: str) -> None:
+        self.out = out
+        self.topic = topic
+        self.name = topic.strip("/").replace("/", "_")
+        self.wav_rel = f"audio/{self.name}.wav"
+        self.wav_path = out / "audio" / f"{self.name}.wav"
+        self._staged = self.wav_path.with_name(self.wav_path.name + ".part")
+        self._tmp = out / "audio" / ".tmp"
+        self._tmp.mkdir(parents=True, exist_ok=True)
+        self._mp3_path = self._tmp / f"{self.name}.mp3"
+        self.kind: str | None = None
+        self._handle = None
+        self.rows: list[tuple[int, int, int]] = []  # (ts_ns, sample_offset, sample_count)
+        self._offset = 0
+
+    def append(self, data: bytes, ts_ns: int) -> None:
+        import wave
+
+        if self.kind is None:
+            self.kind = "mp3" if _is_mp3(data) else "pcm"
+            if self.kind == "pcm":
+                w = wave.open(str(self._staged), "wb")  # noqa: SIM115 (closed in finish()/abort())
+                w.setnchannels(_AUDIO_CHANNELS)
+                w.setsampwidth(_AUDIO_SAMPLE_WIDTH)
+                w.setframerate(_AUDIO_SAMPLE_RATE)
+                self._handle = w
+            else:
+                self._handle = open(self._mp3_path, "wb")  # noqa: SIM115 (closed in finish()/abort())
+        if self.kind == "pcm":
+            if len(data) % (_AUDIO_CHANNELS * _AUDIO_SAMPLE_WIDTH) != 0:
+                raise ValueError(f"PCM audio packet of {self.topic} ends mid-frame")
+            count = len(data) // (_AUDIO_CHANNELS * _AUDIO_SAMPLE_WIDTH)
+            self._handle.writeframes(data)
+        else:
+            count = _mp3_block_frames(data)
+            self._handle.write(data)
+        self.rows.append((ts_ns, self._offset, count))
+        self._offset += count
+
+    def finish(self) -> None:
+        """Close the stream, decode MP3 if needed, validate the WAV frame count
+        against the cumulative packet frames, and move the WAV to its final name."""
+        import wave
+
+        self._handle.close()
+        self._handle = None
+        if self.kind == "mp3":
+            _mp3_to_wav(self._mp3_path, self._staged)
+            self._mp3_path.unlink(missing_ok=True)
+        with wave.open(str(self._staged), "rb") as w:
+            if (
+                w.getframerate() != _AUDIO_SAMPLE_RATE
+                or w.getnchannels() != _AUDIO_CHANNELS
+                or w.getsampwidth() != _AUDIO_SAMPLE_WIDTH
+            ):
+                raise ValueError(f"decoded WAV of {self.topic} is not 48 kHz stereo 16-bit")
+            if w.getnframes() != self._offset:
+                raise ValueError(
+                    f"decoded WAV of {self.topic} has {w.getnframes()} frames, "
+                    f"packets account for {self._offset}"
+                )
+        os.replace(self._staged, self.wav_path)
+
+    def abort(self) -> None:
+        """Close the stream and drop all staged outputs (failed extraction)."""
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
+        self._staged.unlink(missing_ok=True)
+        self._mp3_path.unlink(missing_ok=True)
+
+
+def _publish_audio(out: Path, sinks: dict[str, _AudioSink], manifest: dict) -> None:
+    """Finish every audio sink (decode MP3, validate WAV frames, move WAVs to their
+    final names), then atomically publish `audio.parquet` and mark the topics done
+    in the manifest. Raises (leaving audio.parquet unpublished) when any WAV fails
+    validation."""
+    rows: list[tuple[str, str, int, int, int]] = []
+    for topic, sink in sorted(sinks.items()):
+        sink.finish()
+        for ts_ns, offset, count in sink.rows:
+            rows.append((topic, sink.wav_rel, ts_ns, offset, count))
+    done = manifest.setdefault("modalities", {})
+    if rows:
+        table = pa.table(
+            {
+                "topic": pa.array([r[0] for r in rows]),
+                "wav": pa.array([r[1] for r in rows]),
+                "ts_ns": pa.array([r[2] for r in rows], pa.int64()),
+                "sample_offset": pa.array([r[3] for r in rows], pa.int64()),
+                "sample_count": pa.array([r[4] for r in rows], pa.int64()),
+            }
+        )
+        staged = out / "audio.parquet.part"
+        pq.write_table(table, staged)
+        os.replace(staged, out / "audio.parquet")
+    for topic in sinks:
+        done[f"audio:{topic}"] = {"count": len(sinks[topic].rows)}
+    manifest["extracted_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 
 def _extract_bag(
@@ -169,11 +341,13 @@ def _extract_bag(
     prefetch_ahead: int,
     start_ns: int | None = None,
     stop_ns: int | None = None,
+    sinks: dict[str, _AudioSink] | None = None,
 ) -> dict:
     """Extract one bag, one modality at a time, skipping finished ones.
 
     Returns this bag's per-topic message counts (the caller merges them into the
-    manifest, so a second bag cannot overwrite the first bag's counts)."""
+    manifest, so a second bag cannot overwrite the first bag's counts). Audio
+    packets go into the caller-owned `sinks` (published once after all bags)."""
     pf = _Prefetcher(
         reader,
         conns,
@@ -211,6 +385,11 @@ def _extract_bag(
     done = manifest.setdefault("modalities", {})
     writers: dict[str, pq.ParquetWriter] = {}
     written: dict[str, int] = {}
+    # one _AudioSink per audio topic, owned by the caller across bags; a finished
+    # audio topic in the manifest means its WAV is complete, so skip its messages
+    if sinks is None:
+        sinks = {}
+    audio_done = {k.removeprefix("audio:") for k in done if k.startswith("audio:")}
 
     def _writer(
         key: str, prefix: str, topic: str, cols: dict[str, pa.DataType]
@@ -262,7 +441,15 @@ def _extract_bag(
             topic = conn.topic
             counts[topic] = counts.get(topic, 0) + 1
             mtype = conn.msgtype
-            if mtype == _MSG_IMAGE and "frames" not in done:
+            if mtype == _MSG_AUDIO:
+                if topic in audio_done:
+                    continue
+                sink = sinks.get(topic)
+                if sink is None:
+                    sink = sinks[topic] = _AudioSink(out, topic)
+                msg = ts.deserialize_ros1(raw, mtype)
+                sink.append(bytes(msg.data), ts_ns)
+            elif mtype == _MSG_IMAGE and "frames" not in done:
                 msg = ts.deserialize_ros1(raw, mtype)
                 name = f"{len(frames):06d}.jpg"
                 path = out / "frames" / name

@@ -1101,19 +1101,30 @@ _SAMPLERATES = {
 }
 
 
+def _mp3_frame_header(data: bytes, offset: int = 0) -> tuple[int, int] | None:
+    """(frame_length, samplerate) of the MPEG Layer III frame at `offset`, or None
+    when the bytes there are not a valid frame header. Frame length is
+    144 * bitrate / samplerate + padding for MPEG 1, 72 * ... for MPEG 2/2.5."""
+    if offset + 4 > len(data) or data[offset] != 0xFF or data[offset + 1] & 0xE0 != 0xE0:
+        return None
+    version = (data[offset + 1] >> 3) & 0x03
+    layer = (data[offset + 1] >> 1) & 0x03
+    if version == 0x01 or layer != 0x01:  # version 01 and layer 00 are reserved
+        return None
+    bitrate = _BITRATES[version][(data[offset + 2] >> 4) & 0x0F]
+    samplerate = _SAMPLERATES[version][(data[offset + 2] >> 2) & 0x03]
+    if bitrate is None or samplerate is None:
+        return None
+    padding = (data[offset + 2] >> 1) & 0x01
+    coefficient = 144 if version == 0b11 else 72
+    return coefficient * bitrate * 1000 // samplerate + padding, samplerate
+
+
 def _is_mp3(data: bytes) -> bool:
     """True when the first bytes are a valid MPEG Layer III frame header (Avata bags
-    start FF FB 84 64: MPEG 1, Layer III, 128 kbps, 48 kHz); a bare sync word is not
+    start FF FB 84 64: MPEG 1, Layer III, 112 kbps, 48 kHz); a bare sync word is not
     enough, PCM audio can contain such byte pairs by chance."""
-    if len(data) < 4 or data[0] != 0xFF or data[1] & 0xE0 != 0xE0:
-        return False
-    version = (data[1] >> 3) & 0x03
-    layer = (data[1] >> 1) & 0x03
-    if version == 0x01 or layer != 0x01:  # version 01 and layer 00 are reserved
-        return False
-    bitrate = _BITRATES[version][(data[2] >> 4) & 0x0F]
-    samplerate = _SAMPLERATES[version][(data[2] >> 2) & 0x03]
-    return bitrate is not None and samplerate is not None
+    return _mp3_frame_header(data, 0) is not None
 
 
 class _AudioWriter:
@@ -1129,7 +1140,9 @@ class _AudioWriter:
     def __init__(self, out: Path) -> None:
         self.out = out
         self._stack = contextlib.ExitStack()  # wave writers + MP3 temp handles
-        self._writers: dict[str, tuple] = {}  # topic -> (handle, wav_path, first_ns)
+        # topic -> (handle, wav_path, first_ns, kind); kind is "pcm" or "mp3", decided
+        # by the first chunk, so finish() never re-detects from file existence
+        self._writers: dict[str, tuple] = {}
         # temp files live next to the output (same disk as the multi-GB .rrd),
         # not on the repo/system temp drive
         self._tmpdir = Path(tempfile.mkdtemp(prefix=".mmaud_mp3_", dir=out.parent))
@@ -1143,19 +1156,21 @@ class _AudioWriter:
             name = topic.strip("/").replace("/", "_")
             wav_path = self.out.with_name(f"{self.out.stem}_{name}.wav")
             if _is_mp3(data):
+                kind = "mp3"
                 handle = self._stack.enter_context(
                     open(self._tmpdir / f"{name}.mp3", "wb")  # noqa: SIM115 (ExitStack closes it)
                 )
             else:
+                kind = "pcm"
                 w = wave.open(str(wav_path), "wb")  # noqa: SIM115 (ExitStack closes it)
                 w.setnchannels(2)
                 w.setsampwidth(2)
                 w.setframerate(48000)
                 handle = self._stack.enter_context(w)
-            entry = (handle, wav_path, ts_ns)
+            entry = (handle, wav_path, ts_ns, kind)
             self._writers[topic] = entry
-        handle, _path, _first_ns = entry
-        if isinstance(handle, wave.Wave_write):
+        handle, _path, _first_ns, kind = entry
+        if kind == "pcm":
             handle.writeframes(data)
         else:
             handle.write(data)
@@ -1163,9 +1178,9 @@ class _AudioWriter:
     def finish(self, rec: rr.RecordingStream) -> None:
         """Close all handles, decode MP3 temps into the final WAVs, and log each as
         AssetAudio at the topic's first packet timestamp."""
-        for topic, (handle, wav_path, first_ns) in self._writers.items():
+        for topic, (handle, wav_path, first_ns, kind) in self._writers.items():
             handle.close()
-            if not wav_path.exists():
+            if kind == "mp3":
                 _mp3_to_wav(self._tmpdir / f"{topic.strip('/').replace('/', '_')}.mp3", wav_path)
             rec.set_time("time", timestamp=np.datetime64(first_ns, "ns"))
             rec.log(topic.strip("/") + "/audio", rr.AssetAudio(path=wav_path))
