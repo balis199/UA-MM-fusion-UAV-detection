@@ -473,6 +473,170 @@ def test_audio_streaming_matches_buffered_wav(tmp_path):
         assert w.readframes(w.getnframes()) == b"".join(chunks)
 
 
+def _ffmpeg_mp3_bytes(tmp_path) -> bytes:
+    """A tiny real MP3 (sine wave) encoded by the system ffmpeg, or skip."""
+    import shutil
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("ffmpeg not on PATH")
+    mp3 = tmp_path / "tone.mp3"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.2",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-b:a",
+            "64k",
+            "-id3v2_version",
+            "0",
+            "-write_xing",
+            "0",  # raw MPEG frames from byte 0, like the Avata bags
+            str(mp3),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    data = mp3.read_bytes()
+    assert replay._is_mp3(data)
+    return data
+
+
+def test_mp3_audio_decoded_to_wav(tmp_path):
+    """Avata-style MP3 bag audio is decoded to a real PCM WAV via ffmpeg."""
+    import wave
+
+    from rosbags.rosbag1 import Writer
+    from rosbags.typesys import get_types_from_msg
+
+    mp3 = _ffmpeg_mp3_bytes(tmp_path)
+    chunks = [mp3[i : i + 500] for i in range(0, len(mp3), 500)]  # several packets
+    ts = get_typestore(Stores.ROS1_NOETIC)
+    ts.register(get_types_from_msg("uint8[] data", "audio_common_msgs/msg/AudioData"))
+    audio_type = ts.types["audio_common_msgs/msg/AudioData"]
+    bag = tmp_path / "mp3.bag"
+    with Writer(bag) as writer:
+        conn = writer.add_connection(
+            "/audio1/audio", "audio_common_msgs/msg/AudioData", typestore=ts
+        )
+        for i, c in enumerate(chunks):
+            writer.write(
+                conn,
+                (1700000000 + i) * 10**9,
+                ts.serialize_ros1(
+                    audio_type(data=np.frombuffer(c, dtype=np.uint8)),
+                    "audio_common_msgs/msg/AudioData",
+                ),
+            )
+
+    replay.record([bag], tmp_path / "out.rrd", topics=["/audio1/audio"], spawn=False)
+    wav_path = tmp_path / "out_audio1_audio.wav"
+    assert wav_path.is_file()
+    with wave.open(str(wav_path), "rb") as w:
+        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (48000, 2, 2)
+        assert w.getnframes() > 0  # ffmpeg decoded actual audio, not an empty/corrupt WAV
+
+
+def test_mp3_decode_requires_ffmpeg_and_clean_input(tmp_path, monkeypatch):
+    """Missing ffmpeg and corrupt MP3 both raise; a failed decode must preserve an
+    already existing WAV (decode is staged, final WAV replaced only on success)."""
+    mp3 = tmp_path / "tone.mp3"
+    mp3.write_bytes(b"\xff\xfb\x84\x64" + b"\x00" * 64)  # valid header, garbage payload
+    wav = tmp_path / "out.wav"
+    good = b"RIFF....WAVEfmt fake-good-wav"
+    wav.write_bytes(good)
+
+    monkeypatch.setattr(replay.shutil, "which", lambda name: None)
+    with pytest.raises(RuntimeError, match="ffmpeg"):
+        replay._mp3_to_wav(mp3, wav)
+    monkeypatch.undo()
+    assert wav.read_bytes() == good
+
+    with pytest.raises(RuntimeError, match="ffmpeg failed"):
+        replay._mp3_to_wav(mp3, wav)
+    assert wav.read_bytes() == good  # existing WAV untouched
+    assert not list(tmp_path.glob("*.part.wav"))  # staged file cleaned up
+
+
+def test_is_mp3_frame_header():
+    """Layer III frame headers with valid bitrate/samplerate only; bare sync or
+    PCM-like bytes are rejected."""
+    assert replay._is_mp3(b"\xff\xfb\x84\x64")  # the known Avata first header
+    assert replay._is_mp3(b"\xff\xfb\x90\x00")  # 160 kbps, 48 kHz
+    assert replay._is_mp3(b"\xff\xe3\x50\x00")  # MPEG 2, Layer III, 40 kbps, 22050 Hz
+    assert not replay._is_mp3(b"\xff\xfe\x84\x64")  # Layer I
+    assert not replay._is_mp3(b"\xff\xfc\x84\x64")  # reserved layer bits 00
+    assert not replay._is_mp3(b"\xff\xeb\x84\x64")  # reserved version bits 01
+    assert not replay._is_mp3(b"\xff\xfb\xf4\x64")  # bitrate index 1111 is bad
+    assert not replay._is_mp3(b"\xff\xfb\x8c\x64")  # samplerate index 11 is bad
+    assert not replay._is_mp3(bytes([1, 2]) * 240)  # PCM chunk
+    assert not replay._is_mp3(b"")
+
+
+def test_audio_anchored_to_per_topic_first_packet(tmp_path, monkeypatch):
+    """Each audio topic's AssetAudio is logged at its own first packet timestamp."""
+    import rerun as rr
+    from rosbags.rosbag1 import Writer
+    from rosbags.typesys import get_types_from_msg
+
+    base = 1700000000 * 10**9
+    ts = get_typestore(Stores.ROS1_NOETIC)
+    ts.register(get_types_from_msg("uint8[] data", "audio_common_msgs/msg/AudioData"))
+    audio_type = ts.types["audio_common_msgs/msg/AudioData"]
+    bag = tmp_path / "two.bag"
+    with Writer(bag) as writer:
+        c1 = writer.add_connection("/audio1/audio", "audio_common_msgs/msg/AudioData", typestore=ts)
+        c2 = writer.add_connection("/audio2/audio", "audio_common_msgs/msg/AudioData", typestore=ts)
+        for i, pcm in enumerate([b"\x01\x02" * 240, b"\x03\x04" * 240]):
+            writer.write(
+                c1,
+                base + i * 10**9,
+                ts.serialize_ros1(
+                    audio_type(data=np.frombuffer(pcm, dtype=np.uint8)),
+                    "audio_common_msgs/msg/AudioData",
+                ),
+            )
+        # /audio2/audio's only packet lands 5 s after /audio1/audio's first packet
+        writer.write(
+            c2,
+            base + 5 * 10**9,
+            ts.serialize_ros1(
+                audio_type(data=np.frombuffer(b"\x05\x06" * 240, dtype=np.uint8)),
+                "audio_common_msgs/msg/AudioData",
+            ),
+        )
+
+    seen: dict[str, object] = {}
+    last_time: list = []
+    orig_set_time = rr.RecordingStream.set_time
+    orig_log = rr.RecordingStream.log
+
+    def spy_set_time(self, timeline, *, timestamp=None, **kwargs):
+        last_time.append(timestamp)
+        return orig_set_time(self, timeline, timestamp=timestamp, **kwargs)
+
+    def spy_log(self, entity_path, archetype, *a, **kw):
+        if isinstance(archetype, rr.AssetAudio):
+            seen[entity_path] = last_time[-1]
+        return orig_log(self, entity_path, archetype, *a, **kw)
+
+    monkeypatch.setattr(rr.RecordingStream, "set_time", spy_set_time)
+    monkeypatch.setattr(rr.RecordingStream, "log", spy_log)
+    replay.record(
+        [bag], tmp_path / "out.rrd", topics=["/audio1/audio", "/audio2/audio"], spawn=False
+    )
+    assert seen["audio1/audio/audio"] == np.datetime64(base, "ns")
+    assert seen["audio2/audio/audio"] == np.datetime64(base + 5 * 10**9, "ns")
+
+
 def test_bag_info_cached(disk_env, monkeypatch):
     """The second bag_info() call must not open a Reader; touching the bag's
     mtime invalidates the cache."""

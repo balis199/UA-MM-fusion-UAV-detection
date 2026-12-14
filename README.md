@@ -27,7 +27,7 @@ Project structure adapted from am00ma/thesis-template.
 │   ├── datasette-metadata.yml          # canned queries for the datasette UI
 │   └── framecut.py                     # original dataset video->jpg helper (not used by the pipeline)
 ├── data/MMAUD/                         # dataset root, from Hugging Face (full import: scripts/mmaud/download.py). Too big for the repo drive: defaults to D:\MMAUD on the external disk (see "MMAUD")
-├── experiments/ logs/                  # reserved for run outputs (not gitignored; an accidental commit would track them)
+├── experiments/ logs/                  # reserved for run outputs (gitignored)
 ├── notebooks/
 │   └── antiuav/                        # Anti-UAV exploration (jupyter/marimo)
 │       ├── check.ipynb                 # sanity check: show one RGB/IR frame + GT box per modality

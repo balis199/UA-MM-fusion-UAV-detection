@@ -18,8 +18,9 @@ Topic -> Rerun mapping (by ROS msg type):
 - geometry_msgs/PoseStamped -> rr.Transform3D + a 3D track of positions
 - tf2_msgs/TFMessage -> rr.Transform3D per transform
 - audio_common_msgs/AudioData -> excluded by default (V2_V3/audio/<seq>/*.wav on disk
-  has the same PCM); with --topics /audio... it is streamed per message into a WAV next
-  to the .rrd, logged as rr.AssetAudio (rerun 0.45 has no streaming audio component)
+  has the same audio); with --topics /audio... it is streamed per message into a WAV next
+  to the .rrd, logged as rr.AssetAudio at the topic's first packet (rerun 0.45 has no
+  streaming audio component). Avata bag audio is MP3, decoded to PCM WAV with ffmpeg
 
 Times come from the bag message timestamps (ns since epoch) on the `time` timeline.
 """
@@ -28,7 +29,11 @@ from __future__ import annotations
 
 import bz2
 import contextlib
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -56,7 +61,7 @@ _MSG_POINTCLOUD2 = "sensor_msgs/msg/PointCloud2"
 _MSG_POINTCLOUD = "sensor_msgs/msg/PointCloud"  # radar topics use PointCloud (Point32 channels)
 _MSG_POSE_STAMPED = "geometry_msgs/msg/PoseStamped"
 _MSG_TF = "tf2_msgs/msg/TFMessage"
-_MSG_AUDIO = "audio_common_msgs/msg/AudioData"  # raw PCM chunks on /audioN/audio
+_MSG_AUDIO = "audio_common_msgs/msg/AudioData"  # PCM chunks, or MP3 on Avata /audioN/audio
 _MSG_LIVOX = ("livox_ros_driver/msg/CustomMsg", "livox_ros_driver2/msg/CustomMsg")
 
 
@@ -563,7 +568,7 @@ def _log_message(
     if audio_writer is not None:
         for _e, kind, payload in records:
             if kind == "audio":
-                audio_writer.append(topic, payload)
+                audio_writer.append(topic, payload, ts_ns)
         records = [(e, k, p) for e, k, p in records if k != "audio"]
     rec.set_time("time", timestamp=np.datetime64(ts_ns, "ns"))  # exact ns, no float round-trip
     log_time = 0.0
@@ -908,6 +913,7 @@ def record(
     readers = [Reader(p) for p in paths]
     for r in readers:
         r.open()
+    audio_writer = _AudioWriter(out)  # stream /audio* chunks to WAV files
     try:
         msgdefs: dict[str, str] = {}
         for reader in readers:
@@ -957,7 +963,6 @@ def record(
             total = min(total, max_msgs)
 
         logged = 0
-        audio_writer = _AudioWriter(out)  # stream /audio* PCM to WAV files
         wall_start = time.perf_counter()
         prof = _Profiler() if profile else None
         if prof is not None:
@@ -1043,7 +1048,7 @@ def record(
                             if jpeg_enc is not None:
                                 jpeg_enc.close()
                             flush.drain()
-                            audio_writer.finish(rec, bag_start_ns=start_ns)
+                            audio_writer.finish(rec)
                             if prof is not None:
                                 prof.report(logged, time.perf_counter() - wall_start)
                             if spawn:
@@ -1051,13 +1056,14 @@ def record(
                             return out
                 finally:
                     pf.close()
+        flush.drain()
+        audio_writer.finish(rec)  # before the finally: needs the temp MP3 files alive
     finally:
+        audio_writer.close()  # close WAV/temp handles and drop the temp dir even on failure
         for r in readers:
             r.close()
     if jpeg_enc is not None:
         jpeg_enc.close()
-    flush.drain()
-    audio_writer.finish(rec, bag_start_ns=start_ns)
     if attach_wavs:
         _attach_wavs(rec, paths, start_ns)
     if prof is not None:
@@ -1081,44 +1087,136 @@ def record(
     return out
 
 
-class _AudioWriter:
-    """Streams one audio topic's PCM chunks straight into a WAV file on disk instead
-    of buffering them all in RAM (~2.8 GB per hour of bag at 48 kHz stereo 16-bit).
+# MPEG audio bitrate tables kbps per 4-bit header index, per version bits; index 0 and
+# 15 are bad. Layer III only. Sample rates per version bits, index 3 is bad.
+_BITRATES = {
+    0b11: (None, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, None),  # MPEG 1
+    0b10: (None, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, None),  # MPEG 2
+    0b00: (None, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, None),  # MPEG 2.5
+}
+_SAMPLERATES = {
+    0b11: (44100, 48000, 32000, None),  # MPEG 1
+    0b10: (22050, 24000, 16000, None),  # MPEG 2
+    0b00: (11025, 12000, 8000, None),  # MPEG 2.5
+}
 
-    One open `wave.Wave_write` per topic, created on the topic's first message and written
-    per message; `finish()` closes all files and logs each as `rr.AssetAudio`. The WAV
-    bytes are identical to buffering all chunks and writing them at the end."""
+
+def _is_mp3(data: bytes) -> bool:
+    """True when the first bytes are a valid MPEG Layer III frame header (Avata bags
+    start FF FB 84 64: MPEG 1, Layer III, 128 kbps, 48 kHz); a bare sync word is not
+    enough, PCM audio can contain such byte pairs by chance."""
+    if len(data) < 4 or data[0] != 0xFF or data[1] & 0xE0 != 0xE0:
+        return False
+    version = (data[1] >> 3) & 0x03
+    layer = (data[1] >> 1) & 0x03
+    if version == 0x01 or layer != 0x01:  # version 01 and layer 00 are reserved
+        return False
+    bitrate = _BITRATES[version][(data[2] >> 4) & 0x0F]
+    samplerate = _SAMPLERATES[version][(data[2] >> 2) & 0x03]
+    return bitrate is not None and samplerate is not None
+
+
+class _AudioWriter:
+    """Streams one audio topic's chunks straight into a file on disk instead of
+    buffering them all in RAM (~2.8 GB per hour of bag at 48 kHz stereo 16-bit).
+
+    One open handle per topic, created on the topic's first message (the first
+    chunk decides PCM vs MP3 via `_is_mp3`). PCM chunks go straight into the WAV;
+    MP3 chunks (Avata) go into a temp .mp3 next to the output and are decoded to
+    the final WAV by `finish()`. `close()` deterministically closes every handle
+    and removes the temp dir, even when record processing fails mid-way."""
 
     def __init__(self, out: Path) -> None:
         self.out = out
-        self._writers: dict[str, tuple] = {}  # topic -> (Wave_write, wav_path, nbytes)
+        self._stack = contextlib.ExitStack()  # wave writers + MP3 temp handles
+        self._writers: dict[str, tuple] = {}  # topic -> (handle, wav_path, first_ns)
+        # temp files live next to the output (same disk as the multi-GB .rrd),
+        # not on the repo/system temp drive
+        self._tmpdir = Path(tempfile.mkdtemp(prefix=".mmaud_mp3_", dir=out.parent))
+        self._stack.callback(shutil.rmtree, self._tmpdir, True)
 
-    def append(self, topic: str, pcm: bytes) -> None:
+    def append(self, topic: str, data: bytes, ts_ns: int) -> None:
         import wave
 
         entry = self._writers.get(topic)
         if entry is None:
             name = topic.strip("/").replace("/", "_")
             wav_path = self.out.with_name(f"{self.out.stem}_{name}.wav")
-            w = wave.open(str(wav_path), "wb")  # noqa: SIM115 (closed in finish())
-            w.setnchannels(2)
-            w.setsampwidth(2)
-            w.setframerate(48000)
-            entry = (w, wav_path, 0)
+            if _is_mp3(data):
+                handle = self._stack.enter_context(
+                    open(self._tmpdir / f"{name}.mp3", "wb")  # noqa: SIM115 (ExitStack closes it)
+                )
+            else:
+                w = wave.open(str(wav_path), "wb")  # noqa: SIM115 (ExitStack closes it)
+                w.setnchannels(2)
+                w.setsampwidth(2)
+                w.setframerate(48000)
+                handle = self._stack.enter_context(w)
+            entry = (handle, wav_path, ts_ns)
             self._writers[topic] = entry
-        w, _path, nbytes = entry
-        w.writeframes(pcm)
-        self._writers[topic] = (w, _path, nbytes + len(pcm))
+        handle, _path, _first_ns = entry
+        if isinstance(handle, wave.Wave_write):
+            handle.writeframes(data)
+        else:
+            handle.write(data)
 
-    def finish(self, rec: rr.RecordingStream, bag_start_ns: int | None = None) -> None:
-        """Close all WAV files and log each as AssetAudio at the bag start timestamp."""
-        for topic, (w, wav_path, nbytes) in self._writers.items():
-            w.close()
-            if bag_start_ns is not None:
-                rec.set_time("time", timestamp=np.datetime64(bag_start_ns, "ns"))
+    def finish(self, rec: rr.RecordingStream) -> None:
+        """Close all handles, decode MP3 temps into the final WAVs, and log each as
+        AssetAudio at the topic's first packet timestamp."""
+        for topic, (handle, wav_path, first_ns) in self._writers.items():
+            handle.close()
+            if not wav_path.exists():
+                _mp3_to_wav(self._tmpdir / f"{topic.strip('/').replace('/', '_')}.mp3", wav_path)
+            rec.set_time("time", timestamp=np.datetime64(first_ns, "ns"))
             rec.log(topic.strip("/") + "/audio", rr.AssetAudio(path=wav_path))
-            print(f"  audio {topic} -> {wav_path.name} ({nbytes / 1e6:.1f} MB PCM)")
+            print(f"  audio {topic} -> {wav_path.name} ({wav_path.stat().st_size / 1e6:.1f} MB)")
+        self.close()  # release handles and the temp dir; the finally in record() repeats this safely
+
+    def close(self) -> None:
+        """Close every open handle and remove the temp dir; safe to call twice."""
         self._writers.clear()
+        self._stack.close()
+
+
+def _mp3_to_wav(mp3_path: Path, wav_path: Path) -> None:
+    """Decode an MP3 stream to a 48 kHz stereo 16-bit WAV with the system ffmpeg.
+
+    Bounded memory: ffmpeg streams from the temp file, nothing is held in RAM.
+    The decode goes to a staged file that replaces the final WAV only on success,
+    so a failed decode never truncates an existing good WAV. Raises on a missing
+    ffmpeg or a failed decode."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError(
+            f"audio topic is MP3 ({mp3_path.name}) but ffmpeg is not on PATH; "
+            "install ffmpeg to decode bag audio to WAV"
+        )
+    staged = wav_path.with_name(wav_path.name + ".part.wav")
+    proc = subprocess.run(
+        [
+            ffmpeg,
+            "-xerror",
+            "-i",
+            str(mp3_path),
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            "-y",
+            str(staged),
+        ],
+        capture_output=True,
+    )
+    if proc.returncode != 0 or not staged.is_file() or staged.stat().st_size <= 44:
+        staged.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"ffmpeg failed to decode {mp3_path.name}: {proc.stderr.decode(errors='replace')[-500:]}"
+        )
+    os.replace(staged, wav_path)
 
 
 def _sequence_wavs(bag_paths: list[Path]) -> list[tuple[str, Path]]:
