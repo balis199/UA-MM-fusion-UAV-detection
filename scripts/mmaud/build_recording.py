@@ -47,7 +47,8 @@ def main() -> None:
         nargs="+",
         default=None,
         help="only these topics (default: all except /tf, /rosout and /audio*; pass "
-        "--topics /tf ... or /audio1/audio ... explicitly to include them)",
+        "--topics /tf ... or /audio1/audio ... explicitly to include them). "
+        "Decoding MP3 bag audio requires ffmpeg on PATH.",
     )
     parser.add_argument("--start", type=float, default=None, help="start offset in seconds")
     parser.add_argument("--duration", type=float, default=None, help="window length in seconds")
