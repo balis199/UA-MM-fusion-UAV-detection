@@ -77,6 +77,9 @@ _NON_SEQUENCE_BAGS = ("calibration",)
 # bag file suffix, incl. split parts: Avata.bag, Avata.bag.bz2, m3e.bag.part001, ...
 _BAG_NAME_RE = re.compile(r"\.bag(?:\.bz2)?(?:\.parts\.json|\.part\d+|\.part)?$")
 
+# suffix of an actual (possibly compressed) bag file, without split parts or manifest
+_BAG_FILE_RE = re.compile(r"\.bag(?:\.bz2)?$")
+
 
 def _posix(relative: str | Path) -> str:
     """Dataset-relative path with forward slashes (HF filenames, glob patterns)."""
@@ -233,14 +236,16 @@ def mmaud_bags(
     when ``sequence`` is None; pass ``ALL`` for all sequences."""
     seq = sequence_filter(sequence)
     files = _all_files(sequence=seq, repo_id=repo_id)
+    in_kind = [f for f in files if f"/{kind}/" in f]
     bags = {
         f
-        for f in files
-        if f"/{kind}/" in f
-        and ".bag" in f
+        for f in in_kind
+        if _BAG_FILE_RE.search(f.rsplit("/", 1)[-1])
         and _BAG_NAME_RE.sub("", f.rsplit("/", 1)[-1]) not in _NON_SEQUENCE_BAGS
     }
-    bags |= {m[: -len(".parts.json")] for m in files if m.endswith(".parts.json")}
+    # a split bag is listed once, as its assembled name, and only in the kind its
+    # manifest lives in (the union above would otherwise leak it into every kind)
+    bags |= {m[: -len(".parts.json")] for m in in_kind if m.endswith(".parts.json")}
     return sorted(bags)
 
 

@@ -32,6 +32,11 @@ when `D:\MMAUD` is absent and the repo-local root is empty; sensor bags stay dis
    `src/thesis/antiuav/index.py` -> `scripts/antiuav/sqlite_index.py`): the matching
    `src/thesis/mmaud/` modules and a `scripts/mmaud/sqlite_index.py` runner, with the
    index db under the MMAUD data root.
+   - Use each valid Leica label time as the anchor for the labeled fusion
+     dataset. Store file and slice references: latest available camera frame,
+     an audio window ending at the anchor, and the latest LiDAR/radar scan
+     versus a short history as an ablation. Record time offsets and mark stale
+     or missing inputs. See [prior alignment methods](docs/mmaud-alignment.md).
 4. **Torch dataset for MMAUD**: `src/thesis/mmaud/dataset.py` over the sqlite index,
    same shape as `src/thesis/antiuav/dataset.py` (dict samples, views).
 5. **Torch dataloader for MMAUD**: a `scripts/mmaud/` runner on the shared
@@ -42,8 +47,10 @@ when `D:\MMAUD` is absent and the repo-local root is empty; sensor bags stay dis
 6. **Analyse MMAUD data**: notebooks in `notebooks/mmaud/` to visualise all
    modalities and the ground truth; look at the preprocessing steps the creators
    mention and at potential augmentation.
-   - Check camera-to-Leica timing before indexing. Interpolate only within valid
-     ground-truth intervals and leave gaps unlabeled.
+   - Compare bag and message-header timestamps where both exist, and check
+     when each sensor observation would be available before indexing. If using
+     camera frames as anchors, interpolate only within valid ground-truth
+     intervals and leave gaps unlabeled.
    - Spatial alignment (deferred until after the first V1 baseline):
      - **Leica to Mid360:** Pick a V1 segment with clean returns, favorable range,
        and changes in flight direction. Recover a track from the derived clouds

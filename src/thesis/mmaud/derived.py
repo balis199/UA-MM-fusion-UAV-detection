@@ -12,6 +12,8 @@ can read them without touching the multi-GB bz2 bags:
 
 Resumable per modality: finished outputs (listed in `manifest.json`) are skipped on a
 re-run, so a missing audio index backfills audio without touching finished modalities.
+Audio is resumable as one unit: if any audio topic of the selected window is incomplete,
+all audio topics and the shared index are rebuilt together.
 Reuses the replayer's bounded prefetcher, livox numpy parser and JPEG
 pool instead of duplicating them. Extraction parameters and per-topic counts go
 into `manifest.json` next to the files.
@@ -55,6 +57,7 @@ from thesis.mmaud.replay import (
 from thesis.paths import MMAUD_DATA_DIR, join
 
 DERIVED_ROOT = Path(MMAUD_DATA_DIR) / "derived"
+_MSG_POINT_STAMPED = "geometry_msgs/msg/PointStamped"
 
 
 def derived_dir(sequence: str) -> Path:
@@ -122,23 +125,35 @@ def extract_sequence(
                 if text:
                     msgdefs[conn.msgtype] = text
         ts = _typestore(msgdefs)
-        raw_livox = {
-            conn.id
-            for reader in readers
-            for conn in reader.connections
-            if conn.msgtype in _MSG_LIVOX
-            and _livox_layout_ok(
-                getattr(conn.msgdef, "text", None) or getattr(conn.msgdef, "data", "") or ""
-            )
-        }
-
         start_ns = min(r.start_time for r in readers)
         if start is not None:
             start_ns += int(start * 1e9)
         stop_ns = None if duration is None else start_ns + int(duration * 1e9)
 
+        audio_topics_in_window = {
+            conn.topic
+            for reader in readers
+            for conn in reader.connections
+            if conn.msgtype == _MSG_AUDIO
+            and any(
+                start_ns <= entry.time and (stop_ns is None or entry.time < stop_ns)
+                for entry in reader.indexes.get(conn.id, ())
+            )
+        }
+        # audio is one unit: a rebuild covers every audio topic that has packets in
+        # the selected window; topics without packets in the window are not incomplete
+        audio_rebuild = _audio_needs_rebuild(manifest, audio_topics_in_window, out)
+
         sinks: dict[str, _AudioSink] = {}
         try:
+            if audio_rebuild:
+                # drop the audio manifest entries so every topic is re-extracted, and
+                # unlink the stale index first: a failed rebuild must not expose old
+                # offsets next to rebuilt WAVs (each staged .part replaces its WAV name)
+                done = manifest.setdefault("modalities", {})
+                for key in [k for k in done if k.startswith("audio:")]:
+                    del done[key]
+                (out / "audio.parquet").unlink(missing_ok=True)
             for reader in readers:
                 conns = [
                     c
@@ -151,7 +166,6 @@ def extract_sequence(
                     reader,
                     conns,
                     ts,
-                    raw_livox,
                     out,
                     manifest,
                     manifest_path,
@@ -296,6 +310,37 @@ class _AudioSink:
         self._mp3_path.unlink(missing_ok=True)
 
 
+def _audio_needs_rebuild(manifest: dict, audio_topics: set[str], out: Path) -> bool:
+    """Whether the audio unit must be (re)built on this run.
+
+    Audio is treated as one unit: if any audio topic with packets in the selected
+    window is missing from the manifest, or the shared `audio.parquet` / any of its
+    WAVs is missing, every audio topic is rebuilt. A healthy resume (all topics
+    present, index and WAVs on disk) skips audio entirely. An index that claims
+    completion but has no rows for an existing topic is inconsistent and also
+    triggers a rebuild. With no audio packets in the window, leftover audio manifest
+    entries or an index are stale and count as needing a rebuild."""
+    done = manifest.get("modalities", {})
+    claimed = {k.removeprefix("audio:") for k in done if k.startswith("audio:")}
+    if claimed != audio_topics:
+        return True
+    if not audio_topics:
+        return (out / "audio.parquet").is_file()
+    if not (out / "audio.parquet").is_file():
+        return True
+    for topic in audio_topics:
+        name = topic.strip("/").replace("/", "_")
+        if not (out / "audio" / f"{name}.wav").is_file():
+            return True
+    try:
+        topics = set(
+            pq.read_table(out / "audio.parquet", columns=["topic"]).column("topic").to_pylist()
+        )
+    except (OSError, pa.ArrowInvalid):
+        return True
+    return topics != audio_topics
+
+
 def _publish_audio(out: Path, sinks: dict[str, _AudioSink], manifest: dict) -> None:
     """Finish every audio sink (decode MP3, validate WAV frames, move WAVs to their
     final names), then atomically publish `audio.parquet` and mark the topics done
@@ -330,7 +375,6 @@ def _extract_bag(
     reader: Reader,
     conns,
     ts,
-    raw_livox: set[int],
     out: Path,
     manifest: dict,
     manifest_path: Path,
@@ -348,6 +392,15 @@ def _extract_bag(
     Returns this bag's per-topic message counts (the caller merges them into the
     manifest, so a second bag cannot overwrite the first bag's counts). Audio
     packets go into the caller-owned `sinks` (published once after all bags)."""
+    # Connection IDs can be reused by the sensor and ground-truth bags.
+    raw_livox = {
+        conn.id
+        for conn in conns
+        if conn.msgtype in _MSG_LIVOX
+        and _livox_layout_ok(
+            getattr(conn.msgdef, "text", None) or getattr(conn.msgdef, "data", "") or ""
+        )
+    }
     pf = _Prefetcher(
         reader,
         conns,
@@ -463,7 +516,12 @@ def _extract_bag(
                 xyz, refl = _livox_raw(raw, 1 if topic == "/livox_avia/lidar" else point_stride)
                 if len(xyz):
                     _write_points(f"lidar:{topic}", "lidar", topic, ts_ns, xyz, refl, lidar_cols)
-            elif mtype in (_MSG_POINTCLOUD2, _MSG_POINTCLOUD, _MSG_POSE_STAMPED):
+            elif mtype in (
+                _MSG_POINTCLOUD2,
+                _MSG_POINTCLOUD,
+                _MSG_POSE_STAMPED,
+                _MSG_POINT_STAMPED,
+            ):
                 msg = ts.deserialize_ros1(raw, mtype)
                 if mtype == _MSG_POINTCLOUD2:
                     xyz, intensity = _pointcloud2(msg, point_stride)
@@ -476,7 +534,7 @@ def _extract_bag(
                     if len(xyz):
                         _write_points(f"radar:{topic}", "radar", topic, ts_ns, xyz, None, xyz_cols)
                 else:
-                    p = msg.pose.position
+                    p = msg.point if mtype == _MSG_POINT_STAMPED else msg.pose.position
                     _write_points(
                         f"poses:{topic}",
                         "poses",

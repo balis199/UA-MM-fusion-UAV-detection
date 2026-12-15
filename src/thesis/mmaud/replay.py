@@ -1237,12 +1237,12 @@ def _mp3_to_wav(mp3_path: Path, wav_path: Path) -> None:
 def _sequence_wavs(bag_paths: list[Path]) -> list[tuple[str, Path]]:
     """On-disk audio WAVs matching the given bags: `V2_V3/rosbag/m30s2.bag` ->
     `V2_V3/audio/m30s2/*.wav` under MMAUD_DATA_DIR. Returns (entity, path) pairs;
-    V1 sequences have no audio dir and simply yield nothing."""
+    V1 audio is in the bags, not in standalone WAVs published with the dataset."""
     out = []
     seen: set[Path] = set()
     for bag in bag_paths:
         parts = PureWindowsPath(str(bag)).parts
-        # only V2_V3 sensor bags have a matching audio dir
+        # Only V2_V3 has published standalone WAVs.
         if len(parts) < 3 or parts[-3] != "V2_V3" or parts[-2] != "rosbag":
             continue
         seq = PureWindowsPath(parts[-1]).stem  # m30s2.bag -> m30s2 (also m3e.bag)

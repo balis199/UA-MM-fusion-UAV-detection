@@ -14,6 +14,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 from rosbags.rosbag1 import Writer
@@ -34,15 +35,31 @@ def _typestore_with_audio():
     return ts
 
 
-def _write_audio_bag(path: Path, topic: str, packets: list[tuple[int, bytes]]) -> None:
-    """Write a bag with one AudioData connection and the given (ts_ns, payload) packets."""
+def _write_audio_bag(
+    path: Path,
+    topics: str | list[tuple[str, list[tuple[int, bytes]]]],
+    packets: list[tuple[int, bytes]] | None = None,
+) -> None:
+    """Write a bag with AudioData connections and the given (ts_ns, payload) packets.
+
+    Either one topic with `packets`, or several `topics=[(topic, packets), ...]` whose
+    packets are merged in timestamp order."""
+    if packets is not None:
+        topics = [(topics, packets)]
     ts = _typestore_with_audio()
     audio_type = ts.types["audio_common_msgs/msg/AudioData"]
     with Writer(path) as writer:
-        conn = writer.add_connection(topic, "audio_common_msgs/msg/AudioData", typestore=ts)
-        for ts_ns, payload in packets:
+        conns = {
+            topic: writer.add_connection(topic, "audio_common_msgs/msg/AudioData", typestore=ts)
+            for topic, _ in topics
+        }
+        merged = sorted(
+            ((ts_ns, topic, payload) for topic, ps in topics for ts_ns, payload in ps),
+            key=lambda x: x[0],
+        )
+        for ts_ns, topic, payload in merged:
             writer.write(
-                conn,
+                conns[topic],
                 ts_ns,
                 ts.serialize_ros1(
                     audio_type(data=np.frombuffer(payload, dtype=np.uint8)),
@@ -258,3 +275,105 @@ def test_window_change_drops_stale_audio(disk_env, tmp_path):
     # and the WAV on disk matches the new (shorter) index, not the stale one
     with wave.open(str(out2 / "audio" / "audio1_audio.wav"), "rb") as w:
         assert w.getnframes() == 2 * 240
+
+
+BASE_NS = 1700000000 * 10**9
+# two audio topics, packets interleaved in time
+TWO_TOPICS = [
+    ("/audio1/audio", [(BASE_NS + i * 10**8, b"\x01\x02" * 240) for i in range(3)]),
+    ("/audio2/audio", [(BASE_NS + i * 10**8, b"\x03\x04" * 240) for i in range(2)]),
+]
+
+
+def _wav_name(topic: str) -> str:
+    return f"{topic.strip('/').replace('/', '_')}.wav"
+
+
+@pytest.fixture
+def two_topic_out(disk_env):
+    """Fresh extraction of the two-topic bag: (out, manifest, {topic: wav bytes})."""
+    _write_audio_bag(disk_env / BAG_REL, TWO_TOPICS)
+    out = derived.extract_sequence(SEQ, jpeg_workers=0)
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    wavs = {t: (out / "audio" / _wav_name(t)).read_bytes() for t, _ in TWO_TOPICS}
+    return out, manifest, wavs
+
+
+def _rewrite_manifest(out: Path, manifest: dict) -> None:
+    (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param("drop_one_key", id="partial-manifest"),
+        pytest.param("drop_wav", id="missing-wav"),
+        pytest.param("drop_index", id="missing-index"),
+        pytest.param("truncate_index", id="index-missing-topic-rows"),
+    ],
+)
+def test_inconsistent_audio_state_rebuilds_all_audio_topics(two_topic_out, damage):
+    """Audio is one unit: one topic's manifest entry dropped (the original failure),
+    one WAV deleted, the shared index deleted, or the index rewritten without one
+    topic's rows all rebuild every audio topic and the shared index together, leaving
+    non-audio artifacts untouched."""
+    out, manifest, wavs = two_topic_out
+    if damage == "drop_one_key":
+        del manifest["modalities"]["audio:/audio2/audio"]  # the other stays marked done
+    elif damage == "drop_wav":
+        (out / "audio" / _wav_name("/audio2/audio")).unlink()
+    elif damage == "drop_index":
+        (out / "audio.parquet").unlink()
+    else:
+        table = _read_audio_index(out)
+        pq.write_table(
+            table.filter(pc.equal(table.column("topic"), "/audio1/audio")),
+            out / "audio.parquet",
+        )
+    _rewrite_manifest(out, manifest)
+    sentinel = out / "frames" / "sentinel.txt"
+    sentinel.write_bytes(b"not audio")
+    sentinel_mtime = sentinel.stat().st_mtime_ns
+
+    out2 = derived.extract_sequence(SEQ, jpeg_workers=0)
+
+    assert out2 == out
+    manifest2 = json.loads((out2 / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest2["modalities"]["audio:/audio1/audio"]["count"] == 3
+    assert manifest2["modalities"]["audio:/audio2/audio"]["count"] == 2
+    table = _read_audio_index(out2)
+    assert set(table.column("topic").to_pylist()) == {t for t, _ in TWO_TOPICS}
+    assert table.num_rows == 5
+    # both WAVs rebuilt byte-identically from the same packets
+    for topic, data in wavs.items():
+        assert (out2 / "audio" / _wav_name(topic)).read_bytes() == data
+    # the non-audio artifact survived untouched
+    assert sentinel.read_bytes() == b"not audio"
+    assert sentinel.stat().st_mtime_ns == sentinel_mtime
+
+
+def test_healthy_resume_with_outside_window_topic_skips_audio_rewrite(disk_env):
+    """Healthy resume for a bounded window: the in-window topic's WAV and the index
+    are not rewritten, and a second topic whose packets all fall outside the window
+    does not make the resume look incomplete."""
+    topics = [
+        ("/audio1/audio", [(BASE_NS + i * 10**8, b"\x05\x06" * 240) for i in range(4)]),
+        # all packets beyond the 0.2 s window
+        ("/audio2/audio", [(BASE_NS + 10**9 + i * 10**8, b"\x07\x08" * 240) for i in range(2)]),
+    ]
+    _write_audio_bag(disk_env / BAG_REL, topics)
+    out = derived.extract_sequence(SEQ, jpeg_workers=0, start=0.0, duration=0.2)
+    assert set(_read_audio_index(out).column("topic").to_pylist()) == {"/audio1/audio"}
+    wav_path = out / "audio" / _wav_name("/audio1/audio")
+    index_path = out / "audio.parquet"
+    stats = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in (wav_path, index_path)}
+
+    out2 = derived.extract_sequence(SEQ, jpeg_workers=0, start=0.0, duration=0.2)
+
+    assert out2 == out
+    for p, (mtime, data) in stats.items():
+        assert p.stat().st_mtime_ns == mtime
+        assert p.read_bytes() == data
+    manifest2 = json.loads((out2 / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest2["modalities"]["audio:/audio1/audio"]["count"] == 2
+    assert "audio:/audio2/audio" not in manifest2["modalities"]
