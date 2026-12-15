@@ -32,6 +32,11 @@ when `D:\MMAUD` is absent and the repo-local root is empty; sensor bags stay dis
    `src/thesis/antiuav/index.py` -> `scripts/antiuav/sqlite_index.py`): the matching
    `src/thesis/mmaud/` modules and a `scripts/mmaud/sqlite_index.py` runner, with the
    index db under the MMAUD data root.
+   - Use each valid Leica label time as the anchor for the labeled fusion
+     dataset. Store file and slice references: latest available camera frame,
+     an audio window ending at the anchor, and the latest LiDAR/radar scan
+     versus a short history as an ablation. Record time offsets and mark stale
+     or missing inputs. See [prior alignment methods](docs/mmaud-alignment.md).
 4. **Torch dataset for MMAUD**: `src/thesis/mmaud/dataset.py` over the sqlite index,
    same shape as `src/thesis/antiuav/dataset.py` (dict samples, views).
 5. **Torch dataloader for MMAUD**: a `scripts/mmaud/` runner on the shared
@@ -42,11 +47,24 @@ when `D:\MMAUD` is absent and the repo-local root is empty; sensor bags stay dis
 6. **Analyse MMAUD data**: notebooks in `notebooks/mmaud/` to visualise all
    modalities and the ground truth; look at the preprocessing steps the creators
    mention and at potential augmentation.
-   - Calibration / cleaning / preparation check: decide whether MMAUD needs more
-     calibration (official camera YAMLs and reports in `calibration/`, plus
-     `V2_V3/ground_truth/calibration.bag`), cleaning or preparation beyond the
-     creators' own preprocessing steps before indexing. Time sync, noise, axis
-     calibration.
+   - Compare bag and message-header timestamps where both exist, and check
+     when each sensor observation would be available before indexing. If using
+     camera frames as anchors, interpolate only within valid ground-truth
+     intervals and leave gaps unlabeled.
+   - Spatial alignment (deferred until after the first V1 baseline):
+     - **Leica to Mid360:** Pick a V1 segment with clean returns, favorable range,
+       and changes in flight direction. Recover a track from the derived clouds
+       with background filtering and clustering, without using Leica to select
+       returns. Fit a rigid transform to the time-matched trajectories and validate
+       it on a separate segment.
+     - **Mid360 to left camera:** Check whether the fisheye calibration bag contains
+       overlapping Mid360 and camera data. Initialize from CAD and sensor axis
+       conventions, then refine on static geometry at several depths with
+       [Koide's calibration tool](https://github.com/koide3/direct_visual_lidar_calibration)
+       and the released omni + radtan camera model (see [MMAUD #54](https://github.com/ntu-aris/MMAUD/issues/54#issuecomment-4301338275)).
+       Check the projection on a separate static scene before composing the transforms.
+     - **Later releases:** Check `V2_V3/ground_truth/calibration.bag` and verify
+       which recordings can share a transform.
    - Split check: which clips belong to the same recording, whether train/val/test
      overlap in recording, row counts (GT/test files vs sequences), and the
      "official" split (UG2+ clips likely share source recordings; test GT possibly
@@ -65,8 +83,10 @@ run ablations and fusion, and compare against a feature-fusion baseline.
    example GitHub pages; splits etc., split by sequence, adverse conditions already
    for the ablation study); copy the working implementations and find pretrained
    weights to start from (`model_weights/`).
-8. **Expert: stereo RGB** (unaugmented baseline first, YOLO-based): train and score
-   the plain RGB baseline, then analyze its errors.
+8. **Expert: stereo RGB**: start on V1 with the derived combined stereo JPEGs
+   and time-matched Leica XYZ from the derived pose Parquet, in the original Leica
+   frame. Train without augmentation first and analyze its errors. Verify frame
+   consistency before pooling recordings or comparing cross-recording scores.
 9. **Uncertainty on the detection heads**: after the first plain RGB score and error
    analysis, add uncertainty estimates to the
    detection heads, per-modality and fused (Gaussian for localization, Suttorp-style

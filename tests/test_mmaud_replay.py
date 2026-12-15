@@ -11,20 +11,21 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 from rosbags.rosbag1 import Writer
 from rosbags.typesys import Stores, get_typestore
 
 from thesis.mmaud import data as mmaud_data
-from thesis.mmaud import replay
+from thesis.mmaud import derived, replay
 
 SEQ = "TestSeq"
 BAG_REL = f"V1/rosbag/{SEQ}.bag"
 GT_BAG_REL = f"V1/ground_truth/{SEQ}.bag"
 
 
-def _write_fixture_bag(path: Path, typestore) -> None:
-    """Write a tiny bag with one Image, one PoseStamped and one PointCloud2 message."""
+def _write_fixture_bag(path: Path, typestore, *, livox=False) -> None:
+    """Write a tiny bag with image, position and point cloud messages."""
     img_type = typestore.types["sensor_msgs/msg/Image"]
     pose_type = typestore.types["geometry_msgs/msg/PoseStamped"]
     pc_type = typestore.types["sensor_msgs/msg/PointCloud2"]
@@ -71,6 +72,22 @@ def _write_fixture_bag(path: Path, typestore) -> None:
     )
 
     with Writer(path) as writer:
+        base = 1700000000 * 10**9
+        if livox:
+            from rosbags.typesys import get_types_from_msg
+
+            msgtype = "livox_ros_driver/msg/CustomMsg"
+            typestore.register(get_types_from_msg(_LIVOX_MSGDEF, msgtype))
+            conn = writer.add_connection("/livox_avia/lidar", msgtype, typestore=typestore)
+            msg = typestore.types[msgtype](
+                header=header(),
+                timebase=0,
+                point_num=1,
+                lidar_id=0,
+                rsvd=np.zeros(3, dtype=np.uint8),
+                points=[typestore.types["livox_ros_driver/msg/CustomPoint"](0, 1, 2, 3, 10, 0, 0)],
+            )
+            writer.write(conn, base, typestore.serialize_ros1(msg, msgtype))
         c_img = writer.add_connection(
             "/usb_cam/image_raw", "sensor_msgs/msg/Image", typestore=typestore
         )
@@ -80,7 +97,6 @@ def _write_fixture_bag(path: Path, typestore) -> None:
         c_pc = writer.add_connection(
             "/livox_mid360/lidar", "sensor_msgs/msg/PointCloud2", typestore=typestore
         )
-        base = 1700000000 * 10**9
         writer.write(c_img, base, typestore.serialize_ros1(img, "sensor_msgs/msg/Image"))
         writer.write(
             c_pose, base + 10**9, typestore.serialize_ros1(pose, "geometry_msgs/msg/PoseStamped")
@@ -142,15 +158,38 @@ def disk_env(tmp_path, monkeypatch):
     return root
 
 
-def test_bag_info(disk_env):
-    info = replay.bag_info(disk_env / BAG_REL)
-    assert info["message_count"] == 3
-    assert set(info["topics"]) == {
-        "/usb_cam/image_raw",
-        "/leica/pose/absolute",
-        "/livox_mid360/lidar",
-    }
-    assert info["topics"]["/livox_mid360/lidar"]["msgcount"] == 1
+def test_derived_exports_point_and_pose_ground_truth(disk_env, tmp_path, monkeypatch):
+    monkeypatch.setattr(derived, "MMAUD_DATA_DIR", disk_env)
+    monkeypatch.setattr(derived, "DERIVED_ROOT", tmp_path / "derived")
+    gt_bag = disk_env / GT_BAG_REL
+    gt_bag.unlink()
+    typestore = get_typestore(Stores.ROS1_NOETIC)
+    sensor_bag = disk_env / BAG_REL
+    sensor_bag.unlink()
+    _write_fixture_bag(sensor_bag, typestore, livox=True)
+    msgtype = "geometry_msgs/msg/PointStamped"
+    point = typestore.types[msgtype](
+        header=typestore.types["std_msgs/msg/Header"](
+            seq=0, stamp=typestore.types["builtin_interfaces/msg/Time"](0, 0), frame_id="map"
+        ),
+        point=typestore.types["geometry_msgs/msg/Point"](4.0, 5.0, 6.0),
+    )
+    point_ts = 1700000000 * 10**9 + 500
+    with Writer(gt_bag) as writer:
+        for track in ("absolute", "relative"):
+            conn = writer.add_connection(f"/leica/point/{track}", msgtype, typestore=typestore)
+            writer.write(conn, point_ts, typestore.serialize_ros1(point, msgtype))
+
+    out = derived.extract_sequence(SEQ)
+
+    assert pq.read_table(out / "lidar_livox_avia%2Flidar.parquet").num_rows == 1
+    for track in ("absolute", "relative"):
+        assert pq.read_table(out / f"poses_leica%2Fpoint%2F{track}.parquet").to_pylist() == [
+            {"ts_ns": point_ts, "x": 4.0, "y": 5.0, "z": 6.0}
+        ]
+    assert pq.read_table(out / "poses_leica%2Fpose%2Fabsolute.parquet").to_pylist() == [
+        {"ts_ns": 1700000001 * 10**9, "x": 1.0, "y": 2.0, "z": 3.0}
+    ]
 
 
 def test_sequence_bags_disk_only(disk_env):
@@ -164,16 +203,6 @@ def test_sequence_filter_applied(disk_env, monkeypatch):
     monkeypatch.setattr(mmaud_data, "get_sequence", lambda: SEQ)
     assert replay.sequence_bags(None)["rosbag"] == [BAG_REL]
     assert replay.sequence_bags(mmaud_data.ALL)["rosbag"] == [BAG_REL]  # only one seq in fixture
-
-
-def test_record_smoke(disk_env, tmp_path):
-    out = replay.record([BAG_REL], tmp_path / "out.rrd", max_msgs=5, spawn=False)
-    assert out.is_file() and out.stat().st_size > 0
-
-
-def test_record_topic_filter(disk_env, tmp_path):
-    out = replay.record([BAG_REL], tmp_path / "out.rrd", topics=["/usb_cam/image_raw"], spawn=False)
-    assert out.is_file()
 
 
 def test_topic_selection_defaults():
@@ -210,7 +239,7 @@ def test_sequence_wavs(disk_env):
     (disk_env / "V2_V3" / "audio" / SEQ.lower() / "1.wav").write_bytes(b"RIFF")
     (disk_env / "V2_V3" / "audio" / SEQ.lower() / "2.wav").write_bytes(b"RIFF")
     wavs = replay._sequence_wavs([disk_env / BAG_REL])  # V1/rosbag/TestSeq.bag
-    assert wavs == []  # V1 sequences have no audio dir
+    assert wavs == []  # V1 has no published standalone WAVs.
     wavs = replay._sequence_wavs([disk_env / "V2_V3" / "rosbag" / f"{SEQ.lower()}.bag"])
     assert [e for e, _ in wavs] == [f"audio/{SEQ.lower()}/1", f"audio/{SEQ.lower()}/2"]
 
@@ -647,6 +676,12 @@ def test_bag_info_cached(disk_env, monkeypatch):
     bag = disk_env / BAG_REL
     first = replay.bag_info(bag)
     assert first["message_count"] == 3
+    assert set(first["topics"]) == {
+        "/usb_cam/image_raw",
+        "/leica/pose/absolute",
+        "/livox_mid360/lidar",
+    }
+    assert first["topics"]["/livox_mid360/lidar"]["msgcount"] == 1
 
     def no_reader(*args, **kwargs):
         raise AssertionError("Reader.open called despite a valid cache")
@@ -654,8 +689,6 @@ def test_bag_info_cached(disk_env, monkeypatch):
     monkeypatch.setattr(Reader, "open", no_reader)
     second = replay.bag_info(bag)
     assert second == first  # served from the JSON cache
-    # the cache file must live under the fixture (monkeypatched) data dir, not D:\MMAUD
-    assert not list(Path(mmaud_data.MMAUD_DATA_DIR).resolve().glob("replay/.cache/*")) or True
     cache_files = list((disk_env / "replay" / ".cache").glob("*.json"))
     assert cache_files, "no cache file written under the fixture data dir"
 
@@ -788,33 +821,40 @@ def test_record_detail_frames_byte_identical(disk_env, tmp_path, monkeypatch):
 
 def test_parallel_matches_serial_counts(disk_env, tmp_path):
     """Chunk-parallel build logs the same per-topic message counts as record()."""
-    from thesis.mmaud import parallel
-
-    out1 = replay.record([BAG_REL], tmp_path / "serial.rrd", spawn=False, profile=True)
-    out2 = parallel.record_parallel(
-        [disk_env / BAG_REL], tmp_path / "parallel.rrd", image_jpeg=True
-    )
-    assert out1.is_file() and out2.is_file() and not (tmp_path / "parallel.rrd.partial").exists()
-
-    # same per-topic log counts as the serial path: spy on rec.log for a parallel run
-    import rerun as rr
-
-    logged: list[str] = []
-    orig = rr.RecordingStream.log
-
-    def spy(self, entity_path, archetype, *a, **kw):
-        logged.append(entity_path)
-        return orig(self, entity_path, archetype, *a, **kw)
-
-    with mock.patch.object(rr.RecordingStream, "log", spy):
-        parallel.record_parallel([disk_env / BAG_REL], tmp_path / "parallel2.rrd", image_jpeg=True)
     from collections import Counter
 
-    counts = Counter(logged)
-    assert counts["usb_cam/image_raw"] == 1
-    assert counts["leica/pose/absolute"] == 1
-    assert counts["leica/pose/absolute/track"] == 1
-    assert counts["livox_mid360/lidar"] == 1
+    import rerun as rr
+
+    from thesis.mmaud import parallel
+
+    def spy_log(logged: list[str]):
+        orig = rr.RecordingStream.log
+
+        def spy(self, entity_path, archetype, *a, **kw):
+            logged.append(entity_path)
+            return orig(self, entity_path, archetype, *a, **kw)
+
+        return mock.patch.object(rr.RecordingStream, "log", spy)
+
+    serial_logged: list[str] = []
+    with spy_log(serial_logged):
+        out1 = replay.record([BAG_REL], tmp_path / "serial.rrd", spawn=False, image_jpeg=True)
+    parallel_logged: list[str] = []
+    with spy_log(parallel_logged):
+        out2 = parallel.record_parallel(
+            [disk_env / BAG_REL], tmp_path / "parallel.rrd", image_jpeg=True
+        )
+    assert out1.is_file() and out1.stat().st_size > 0
+    assert out2.is_file() and out2.stat().st_size > 0
+    assert not (tmp_path / "parallel.rrd.partial").exists()
+
+    serial_counts = Counter(serial_logged)
+    parallel_counts = Counter(parallel_logged)
+    assert serial_counts == parallel_counts
+    assert serial_counts["usb_cam/image_raw"] == 1
+    assert serial_counts["leica/pose/absolute"] == 1
+    assert serial_counts["leica/pose/absolute/track"] == 1
+    assert serial_counts["livox_mid360/lidar"] == 1
 
 
 def test_walk_chunk_msgs_fixture(disk_env):

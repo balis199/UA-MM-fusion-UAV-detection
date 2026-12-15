@@ -210,7 +210,10 @@ follows the same pipeline shape as Anti-UAV (sqlite index -> torch Dataset over 
 index with views), in `src/thesis/mmaud/`, `scripts/mmaud/` and `notebooks/mmaud/`.
 Exploration comes first (`notebooks/mmaud/`): visualise all modalities
 and the ground truth and check the creators' preprocessing and augmentation notes
-before building the index.
+ before building the index.
+
+See [MMAUD challenge split downloads](docs/mmaud-splits.md) for the upstream
+train, validation and test links, separate from the raw recordings.
 
 ### Rosbag replayer (Rerun)
 
@@ -252,9 +255,15 @@ instead of writing multi-GB files onto the repo drive (pass `--output` on D:).
 The marimo UI (`notebooks/mmaud/replay_rosbag.py`) lists the existing `.rrd` files at the
 expected location, shows each recording's size against the viewer memory limit (75% of
 RAM) and opens the selected one with `rerun --memory-limit`; building is done by the
-script above. Extracted per-sequence files (JPEG frames + parquet for lidar/radar/ground
-truth) live under `D:\MMAUD\derived\<seq>\` and are built by
-`scripts/mmaud/extract_sequence.py`.
+script above. Use `scripts/mmaud/extract_sequence.py --sequence SEQ` to generate the
+training and inspection data under `<MMAUD_DATA_DIR>/derived/<seq>/`: JPEG frames,
+Parquet tables, and one WAV per audio topic. MP3 bag audio requires `ffmpeg` on `PATH`.
+In `audio.parquet`, `wav` is relative to the sequence folder, `ts_ns` is the packet's
+bag timestamp, and `sample_offset` and `sample_count` are measured in WAV sample frames,
+not individual channel samples. Bag timestamps describe packet arrival, not exact
+microphone capture time. Rerun plays consecutive WAV samples without filling packet gaps
+with silence. Use `scripts/mmaud/build_derived_recording.py` with `--sequence SEQ --overview`
+to inspect the derived files; `.rrd` files are not training inputs.
 
 ### Data access: disk vs on-the-fly Hugging Face
 

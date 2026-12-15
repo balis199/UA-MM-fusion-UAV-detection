@@ -4,17 +4,20 @@ r"""Build Rerun recordings from derived files (no bz2 decompression involved).
   re-encoded, plus all lidar/radar/ground truth; small (tens of MB), builds in seconds.
 - `record_detail(sequence, start, duration)`: full-resolution frames for the window,
   logging the stored JPEG bytes unchanged (byte-identical to the derived files).
-
-Both read `D:\MMAUD\derived\<seq>/` written by `extract_sequence.py`; sequences without
-derived files fall back to `build_recording.py` from the bags.
+- audio: optional `audio.parquet` index + one WAV per topic; overview attaches the full
+  WAV, detail a window-clipped snippet, both as AssetAudio.
 """
 
 from __future__ import annotations
 
+import io
+import wave
+from collections import defaultdict
 from pathlib import Path
 from urllib.parse import unquote
 
 import numpy as np
+import pyarrow as pa
 import pyarrow.parquet as pq
 import rerun as rr
 
@@ -22,7 +25,7 @@ from thesis.mmaud.derived import derived_dir
 
 
 def _entity_of(pq_path: Path) -> str:
-    """Original ROS topic from the parquet filename (written url-quoted by derived.py)."""
+    """Original ROS topic from the url-quoted parquet filename."""
     stem = pq_path.stem
     for prefix in ("lidar_", "radar_", "poses_"):
         if stem.startswith(prefix):
@@ -43,6 +46,93 @@ def _log_points_by_ts(
             e += 1
         rec.set_time("time", timestamp=np.datetime64(int(t), "ns"))
         rec.log(entity, rr.Points3D(xyz_s[s:e]))
+
+
+def _audio_index(src: Path) -> pa.Table | None:
+    """`audio.parquet` of the sequence, or None for no-audio/old derived dirs."""
+    path = src / "audio.parquet"
+    return pq.read_table(path) if path.is_file() else None
+
+
+def _by_topic(audio: pa.Table) -> dict[str, list[dict]]:
+    """Index rows grouped by topic, keeping the file's (topic, ts) row order."""
+    cols = audio.to_pylist()
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for row in cols:
+        groups[row["topic"]].append(row)
+    return dict(groups)
+
+
+def _log_wav_overview(rec: rr.RecordingStream, src: Path, audio: pa.Table) -> None:
+    """One playable AssetAudio per topic: the full WAV at the topic's first packet."""
+    for topic, rows in _by_topic(audio).items():
+        wav = (src / rows[0]["wav"]).read_bytes()
+        rec.set_time("time", timestamp=np.datetime64(int(rows[0]["ts_ns"]), "ns"))
+        rec.log(topic.strip("/") + "/audio", rr.AssetAudio(contents=wav, media_type="audio/wav"))
+
+
+def _frame_at(t_ns: int, pkt: tuple[int, int, int], framerate: int) -> int:
+    """Approximate WAV frame whose time is `t_ns` inside packet (ts, offset, count),
+    clamped to the packet's frame range."""
+    ts, off, cnt = pkt
+    return off + max(0, min(cnt, round((t_ns - ts) * framerate / 1e9)))
+
+
+def _read_wav_frames(wav_path: Path, first_frame: int, frame_count: int) -> bytes | None:
+    """Read `frame_count` PCM frames from `first_frame` on, seeking in the file instead
+    of loading the whole WAV. None when nothing is left at that position."""
+    with wave.open(str(wav_path), "rb") as w:
+        w.setpos(max(0, min(first_frame, w.getnframes())))
+        payload = w.readframes(frame_count)  # stops at EOF
+    return payload or None
+
+
+def _wrap_wav(payload: bytes, nchannels: int, sampwidth: int, framerate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setnchannels(nchannels)
+        out.setsampwidth(sampwidth)
+        out.setframerate(framerate)
+        out.writeframes(payload)
+    return buf.getvalue()
+
+
+def _log_wav_detail(
+    rec: rr.RecordingStream, src: Path, audio: pa.Table, t_start_ns: int, t_stop_ns: int
+) -> None:
+    """One snippet per topic, trimmed to the window at packet granularity: the leading
+    packet overlapping the window start is kept with its head cut, the trailing packet
+    is cut at the window end. Gaps between packets are not reconstructed."""
+    for topic, rows in _by_topic(audio).items():
+        wav_path = src / rows[0]["wav"]
+        with wave.open(str(wav_path), "rb") as w:
+            nch, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+            nframes = w.getnframes()
+        span = [(r["ts_ns"], r["sample_offset"], r["sample_count"]) for r in rows]
+        kept = [p for p in span if t_start_ns <= p[0] < t_stop_ns]
+        # boundary packet starting before the window but reaching into it
+        lead = max(
+            (p for p in span if p[0] < t_start_ns and p[1] + p[2] > _frame_at(t_start_ns, p, rate)),
+            key=lambda p: p[0],
+            default=None,
+        )
+        if lead is not None and (not kept or lead[0] < kept[0][0]):
+            kept.insert(0, lead)
+        if not kept:
+            continue
+        first, last = kept[0], kept[-1]
+        start_frame = max(first[1], _frame_at(t_start_ns, first, rate))
+        stop_frame = min(last[1] + last[2], _frame_at(t_stop_ns, last, rate), nframes)
+        payload = _read_wav_frames(wav_path, start_frame, max(0, stop_frame - start_frame))
+        if payload is None:
+            continue  # empty clip: log no asset rather than anchoring the full WAV
+        # anchor at the first retained frame's approximate time inside its packet
+        anchor_ns = first[0] + (start_frame - first[1]) * 10**9 // rate
+        rec.set_time("time", timestamp=np.datetime64(anchor_ns, "ns"))
+        rec.log(
+            topic.strip("/") + "/audio",
+            rr.AssetAudio(contents=_wrap_wav(payload, nch, width, rate), media_type="audio/wav"),
+        )
 
 
 def record_overview(sequence: str, output: str | Path) -> Path:
@@ -81,6 +171,9 @@ def record_overview(sequence: str, output: str | Path) -> Path:
             np.float32
         )
         _log_points_by_ts(rec, _entity_of(pq_path), table.column("ts_ns").to_numpy(), xyz)
+    audio = _audio_index(src)
+    if audio is not None:
+        _log_wav_overview(rec, src, audio)
     rec.flush()
     return out
 
@@ -120,5 +213,8 @@ def record_detail(sequence: str, start: float, duration: float, output: str | Pa
             np.float32
         )
         _log_points_by_ts(rec, _entity_of(pq_path), ts[mask], xyz)
+    audio = _audio_index(src)
+    if audio is not None:
+        _log_wav_detail(rec, src, audio, t_start_ns, t_stop_ns)
     rec.flush()
     return out
