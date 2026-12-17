@@ -4,6 +4,10 @@ Plans live here (and on the mirrored Obsidian todo board) only. Other files/note
 
 ## MMAUD
 
+Current priority, in order: design the evaluation splits, create the SQLite
+database, build the PyTorch dataloader for RGB and audio, then train the first
+RGB and audio prototypes on V1.
+
 Anti-UAV is paused for now; MMAUD is the current pivot. Same pipeline shape as
 Anti-UAV, in dataset-specific folders: `src/thesis/mmaud/`, `scripts/mmaud/`,
 `notebooks/mmaud/`, plus a `MMAUD_DATA_DIR` constant in `src/thesis/paths.py`.
@@ -31,7 +35,8 @@ when `D:\MMAUD` is absent and the repo-local root is empty; sensor bags stay dis
 3. **Sqlite database for MMAUD** (like Anti-UAV: `src/thesis/antiuav/preprocess.py` ->
    `src/thesis/antiuav/index.py` -> `scripts/antiuav/sqlite_index.py`): the matching
    `src/thesis/mmaud/` modules and a `scripts/mmaud/sqlite_index.py` runner, with the
-   index db under the MMAUD data root.
+   index db under the MMAUD data root. Inspect one completed V1 derived sequence
+   before building the index.
    - Use each valid Leica label time as the anchor for the labeled fusion
      dataset. Store file and slice references: latest available camera frame,
      an audio window ending at the anchor, and the latest LiDAR/radar scan
@@ -83,7 +88,8 @@ run ablations and fusion, and compare against a feature-fusion baseline.
    example GitHub pages; splits etc., split by sequence, adverse conditions already
    for the ablation study); copy the working implementations and find pretrained
    weights to start from (`model_weights/`).
-8. **Expert: stereo RGB**: start on V1 with the derived combined stereo JPEGs
+8. **Expert: stereo RGB**: build a dual-YOLO feature-fusion baseline for stereo RGB.
+   Start on V1 with the derived combined stereo JPEGs
    and time-matched Leica XYZ from the derived pose Parquet, in the original Leica
    frame. Train without augmentation first and analyze its errors. Verify frame
    consistency before pooling recordings or comparing cross-recording scores.
@@ -92,8 +98,9 @@ run ablations and fusion, and compare against a feature-fusion baseline.
    detection heads, per-modality and fused (Gaussian for localization, Suttorp-style
    for classification; DBF-style usage like Suttorp, weighted averaging for
    localization if nothing better; calibration judges it).
-10. **Expert: audio** - train the audio expert (four WAV channels per sequence;
-    CNN with a temporal component, probably on a spectrogram).
+10. **Expert: audio**: build audio-only baselines based on the AV-DTEC and
+    AV-FDTI architectures. Use the derived WAVs and `audio.parquet` to form
+    aligned audio samples. The input representation is still open.
 11. **Expert: lidar** - figure out the lidar expert (both LiDARs; radar as a
     possible additional expert; data seems to already be point clouds, non-DL noise
     filtering looks promising).

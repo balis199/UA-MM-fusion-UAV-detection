@@ -43,6 +43,7 @@ dev = [
     "jupyter>=1.1.1",
     "marimo>=0.25.2",
     "matplotlib>=3.11.2",
+    "plotly>=6.5.0",
     "pyyaml>=6.0.3",
     "ruff>=0.17.4",
     "scikit-learn>=1.9.1",
@@ -55,6 +56,7 @@ dev = [
     "setuptools>=70",
     "ultralytics>=8.4.201",
     "pytest>=9.2.0",
+    "librosa>=1.1.0",
 ]
 
 [tool.ruff]

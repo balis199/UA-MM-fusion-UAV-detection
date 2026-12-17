@@ -318,9 +318,10 @@ The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/sp
 
 ## Branches
 
-- `torch-dataloader` (checked out) - dataloader + model weights + EDTC prediction notebook + repo restructure
-- `main` - preprocessing + indexing + alignment exploration (PR #1 merged)
-- `alignment-exploration` - the alignment-analysis branch (merged into main)
+- `Data-exploration`: MMAUD derived-data inspection. Extraction supports JPEG,
+  Parquet and WAV, and the derived files are being built on the external drive.
+- `main`: default integration branch.
+- `alignment-exploration`: earlier Anti-UAV alignment analysis.
 
 ## License
 
