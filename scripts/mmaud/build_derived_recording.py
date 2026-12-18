@@ -10,6 +10,7 @@ sequences without derived files use `scripts/mmaud/build_recording.py` (from the
 from __future__ import annotations
 
 import argparse
+import subprocess
 import time
 
 from thesis.mmaud.record_derived import record_detail, record_overview
@@ -28,6 +29,9 @@ def main() -> None:
         "--duration", type=float, default=30.0, help="detail window length in seconds"
     )
     parser.add_argument("--output", default=None, help=".rrd output path")
+    parser.add_argument(
+        "--open", action="store_true", help="open the recording in Rerun after building"
+    )
     args = parser.parse_args()
 
     seq = args.sequence
@@ -45,6 +49,9 @@ def main() -> None:
         print(f"detail -> {out} in {time.perf_counter() - t0:.1f} s")
     else:
         parser.error("pass --overview or --detail")
+
+    if args.open:
+        subprocess.Popen(["rerun", out])
 
 
 if __name__ == "__main__":

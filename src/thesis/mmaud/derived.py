@@ -34,6 +34,7 @@ import pyarrow.parquet as pq
 from rosbags.rosbag1 import Reader
 
 from thesis.mmaud.data import bag_status, mmaud_bags, sequence_filter
+from thesis.mmaud.indexes import DERIVED_ROOT
 from thesis.mmaud.replay import (
     _MSG_AUDIO,
     _MSG_IMAGE,
@@ -56,7 +57,6 @@ from thesis.mmaud.replay import (
 )
 from thesis.paths import MMAUD_DATA_DIR, join
 
-DERIVED_ROOT = Path(MMAUD_DATA_DIR) / "derived"
 _MSG_POINT_STAMPED = "geometry_msgs/msg/PointStamped"
 
 
