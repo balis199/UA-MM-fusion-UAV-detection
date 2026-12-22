@@ -1,0 +1,2112 @@
+{
+  "schema_version": 1,
+  "strategy": "mmaud-short-clips-20s-v1",
+  "interval_convention": "half-open [start_ns, end_ns), integer nanoseconds on the derived ts_ns indexes",
+  "config": {
+    "split_fractions": {
+      "train": 0.7,
+      "val": 0.15,
+      "test": 0.15
+    },
+    "clip_length_s": 20.0,
+    "clip_overrides": {},
+    "min_gap_s": 5.0,
+    "context_s": 1.0,
+    "rgb_max_age_ms": 100,
+    "audio_window_ms": 1000,
+    "min_audio_channels": 4,
+    "audio_max_gap_s": 1.0,
+    "lidar_max_age_ms": 100,
+    "min_lidar_sensors": 1,
+    "gt_gap_factor": 3.0,
+    "gt_gap_min_s": 2.0,
+    "derived": {
+      "clip_ns": 20000000000,
+      "context_ns": 1000000000,
+      "effective_context_ns": 1000000000,
+      "gap_ns": 5000000000
+    }
+  },
+  "clips": [
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c00",
+      "split": "val",
+      "start_ns": 1692848852667902806,
+      "end_ns": 1692848870167902806,
+      "nominal_start_ns": 1692848852667902806,
+      "nominal_end_ns": 1692848872667902806,
+      "n_eligible": 81
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c01",
+      "split": "train",
+      "start_ns": 1692848875167902806,
+      "end_ns": 1692848892667902806,
+      "nominal_start_ns": 1692848872667902806,
+      "nominal_end_ns": 1692848892667902806,
+      "n_eligible": 80
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c02",
+      "split": "train",
+      "start_ns": 1692848892667902806,
+      "end_ns": 1692848912667902806,
+      "nominal_start_ns": 1692848892667902806,
+      "nominal_end_ns": 1692848912667902806,
+      "n_eligible": 93
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c03",
+      "split": "train",
+      "start_ns": 1692848912667902806,
+      "end_ns": 1692848932667902806,
+      "nominal_start_ns": 1692848912667902806,
+      "nominal_end_ns": 1692848932667902806,
+      "n_eligible": 95
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c04",
+      "split": "train",
+      "start_ns": 1692848932667902806,
+      "end_ns": 1692848952667902806,
+      "nominal_start_ns": 1692848932667902806,
+      "nominal_end_ns": 1692848952667902806,
+      "n_eligible": 92
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c05",
+      "split": "train",
+      "start_ns": 1692848952667902806,
+      "end_ns": 1692848972667902806,
+      "nominal_start_ns": 1692848952667902806,
+      "nominal_end_ns": 1692848972667902806,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c06",
+      "split": "train",
+      "start_ns": 1692848972667902806,
+      "end_ns": 1692848992667902806,
+      "nominal_start_ns": 1692848972667902806,
+      "nominal_end_ns": 1692848992667902806,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c07",
+      "split": "train",
+      "start_ns": 1692848992667902806,
+      "end_ns": 1692849012667902806,
+      "nominal_start_ns": 1692848992667902806,
+      "nominal_end_ns": 1692849012667902806,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c08",
+      "split": "train",
+      "start_ns": 1692849012667902806,
+      "end_ns": 1692849032667902806,
+      "nominal_start_ns": 1692849012667902806,
+      "nominal_end_ns": 1692849032667902806,
+      "n_eligible": 93
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c09",
+      "split": "train",
+      "start_ns": 1692849032667902806,
+      "end_ns": 1692849052667902806,
+      "nominal_start_ns": 1692849032667902806,
+      "nominal_end_ns": 1692849052667902806,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c10",
+      "split": "train",
+      "start_ns": 1692849052667902806,
+      "end_ns": 1692849072667902806,
+      "nominal_start_ns": 1692849052667902806,
+      "nominal_end_ns": 1692849072667902806,
+      "n_eligible": 87
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c11",
+      "split": "train",
+      "start_ns": 1692849072667902806,
+      "end_ns": 1692849090167902806,
+      "nominal_start_ns": 1692849072667902806,
+      "nominal_end_ns": 1692849092667902806,
+      "n_eligible": 60
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c12",
+      "split": "val",
+      "start_ns": 1692849095167902806,
+      "end_ns": 1692849112667902806,
+      "nominal_start_ns": 1692849092667902806,
+      "nominal_end_ns": 1692849112667902806,
+      "n_eligible": 80
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c13",
+      "split": "val",
+      "start_ns": 1692849112667902806,
+      "end_ns": 1692849130167902806,
+      "nominal_start_ns": 1692849112667902806,
+      "nominal_end_ns": 1692849132667902806,
+      "n_eligible": 82
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c14",
+      "split": "test",
+      "start_ns": 1692849135167902806,
+      "end_ns": 1692849152667902806,
+      "nominal_start_ns": 1692849132667902806,
+      "nominal_end_ns": 1692849152667902806,
+      "n_eligible": 81
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c15",
+      "split": "test",
+      "start_ns": 1692849152667902806,
+      "end_ns": 1692849172667902806,
+      "nominal_start_ns": 1692849152667902806,
+      "nominal_end_ns": 1692849172667902806,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Avata",
+      "clip_id": "Avata:r0c16",
+      "split": "test",
+      "start_ns": 1692849172667902806,
+      "end_ns": 1692849184110741109,
+      "nominal_start_ns": 1692849172667902806,
+      "nominal_end_ns": 1692849184110741109,
+      "n_eligible": 48
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r0c00",
+      "split": "train",
+      "start_ns": 1692849574531084722,
+      "end_ns": 1692849594531084722,
+      "nominal_start_ns": 1692849574531084722,
+      "nominal_end_ns": 1692849594531084722,
+      "n_eligible": 91
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r0c01",
+      "split": "train",
+      "start_ns": 1692849594531084722,
+      "end_ns": 1692849614531084722,
+      "nominal_start_ns": 1692849594531084722,
+      "nominal_end_ns": 1692849614531084722,
+      "n_eligible": 88
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r0c02",
+      "split": "train",
+      "start_ns": 1692849614531084722,
+      "end_ns": 1692849634531084722,
+      "nominal_start_ns": 1692849614531084722,
+      "nominal_end_ns": 1692849634531084722,
+      "n_eligible": 87
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r0c03",
+      "split": "train",
+      "start_ns": 1692849634531084722,
+      "end_ns": 1692849654531084722,
+      "nominal_start_ns": 1692849634531084722,
+      "nominal_end_ns": 1692849654531084722,
+      "n_eligible": 82
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r0c04",
+      "split": "train",
+      "start_ns": 1692849654531084722,
+      "end_ns": 1692849672031084722,
+      "nominal_start_ns": 1692849654531084722,
+      "nominal_end_ns": 1692849674531084722,
+      "n_eligible": 81
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r0c05",
+      "split": "test",
+      "start_ns": 1692849677031084722,
+      "end_ns": 1692849684250923617,
+      "nominal_start_ns": 1692849674531084722,
+      "nominal_end_ns": 1692849684250923617,
+      "n_eligible": 8
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r1c00",
+      "split": "test",
+      "start_ns": 1692849686554437189,
+      "end_ns": 1692849690301637680,
+      "nominal_start_ns": 1692849686554437189,
+      "nominal_end_ns": 1692849690301637680,
+      "n_eligible": 11
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r2c00",
+      "split": "train",
+      "start_ns": 1692849707842135857,
+      "end_ns": 1692849727842135857,
+      "nominal_start_ns": 1692849707842135857,
+      "nominal_end_ns": 1692849727842135857,
+      "n_eligible": 89
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r2c01",
+      "split": "train",
+      "start_ns": 1692849727842135857,
+      "end_ns": 1692849745342135857,
+      "nominal_start_ns": 1692849727842135857,
+      "nominal_end_ns": 1692849747842135857,
+      "n_eligible": 79
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r2c02",
+      "split": "val",
+      "start_ns": 1692849750342135857,
+      "end_ns": 1692849767842135857,
+      "nominal_start_ns": 1692849747842135857,
+      "nominal_end_ns": 1692849767842135857,
+      "n_eligible": 79
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r2c03",
+      "split": "val",
+      "start_ns": 1692849767842135857,
+      "end_ns": 1692849785342135857,
+      "nominal_start_ns": 1692849767842135857,
+      "nominal_end_ns": 1692849787842135857,
+      "n_eligible": 68
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r2c04",
+      "split": "test",
+      "start_ns": 1692849790342135857,
+      "end_ns": 1692849807842135857,
+      "nominal_start_ns": 1692849787842135857,
+      "nominal_end_ns": 1692849807842135857,
+      "n_eligible": 82
+    },
+    {
+      "recording": "M300",
+      "clip_id": "M300:r2c05",
+      "split": "test",
+      "start_ns": 1692849807842135857,
+      "end_ns": 1692849811795295545,
+      "nominal_start_ns": 1692849807842135857,
+      "nominal_end_ns": 1692849811795295545,
+      "n_eligible": 14
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c00",
+      "split": "train",
+      "start_ns": 1692845348366975234,
+      "end_ns": 1692845368366975234,
+      "nominal_start_ns": 1692845348366975234,
+      "nominal_end_ns": 1692845368366975234,
+      "n_eligible": 93
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c01",
+      "split": "train",
+      "start_ns": 1692845368366975234,
+      "end_ns": 1692845388366975234,
+      "nominal_start_ns": 1692845368366975234,
+      "nominal_end_ns": 1692845388366975234,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c02",
+      "split": "train",
+      "start_ns": 1692845388366975234,
+      "end_ns": 1692845408366975234,
+      "nominal_start_ns": 1692845388366975234,
+      "nominal_end_ns": 1692845408366975234,
+      "n_eligible": 92
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c03",
+      "split": "train",
+      "start_ns": 1692845408366975234,
+      "end_ns": 1692845428366975234,
+      "nominal_start_ns": 1692845408366975234,
+      "nominal_end_ns": 1692845428366975234,
+      "n_eligible": 93
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c04",
+      "split": "train",
+      "start_ns": 1692845428366975234,
+      "end_ns": 1692845448366975234,
+      "nominal_start_ns": 1692845428366975234,
+      "nominal_end_ns": 1692845448366975234,
+      "n_eligible": 91
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c05",
+      "split": "train",
+      "start_ns": 1692845448366975234,
+      "end_ns": 1692845468366975234,
+      "nominal_start_ns": 1692845448366975234,
+      "nominal_end_ns": 1692845468366975234,
+      "n_eligible": 92
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c06",
+      "split": "train",
+      "start_ns": 1692845468366975234,
+      "end_ns": 1692845488366975234,
+      "nominal_start_ns": 1692845468366975234,
+      "nominal_end_ns": 1692845488366975234,
+      "n_eligible": 92
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c07",
+      "split": "train",
+      "start_ns": 1692845488366975234,
+      "end_ns": 1692845505866975234,
+      "nominal_start_ns": 1692845488366975234,
+      "nominal_end_ns": 1692845508366975234,
+      "n_eligible": 81
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c08",
+      "split": "val",
+      "start_ns": 1692845510866975234,
+      "end_ns": 1692845528366975234,
+      "nominal_start_ns": 1692845508366975234,
+      "nominal_end_ns": 1692845528366975234,
+      "n_eligible": 80
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c09",
+      "split": "val",
+      "start_ns": 1692845528366975234,
+      "end_ns": 1692845545866975234,
+      "nominal_start_ns": 1692845528366975234,
+      "nominal_end_ns": 1692845548366975234,
+      "n_eligible": 80
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c10",
+      "split": "test",
+      "start_ns": 1692845550866975234,
+      "end_ns": 1692845568366975234,
+      "nominal_start_ns": 1692845548366975234,
+      "nominal_end_ns": 1692845568366975234,
+      "n_eligible": 80
+    },
+    {
+      "recording": "Mavic2",
+      "clip_id": "Mavic2:r0c11",
+      "split": "test",
+      "start_ns": 1692845568366975234,
+      "end_ns": 1692845585866975234,
+      "nominal_start_ns": 1692845568366975234,
+      "nominal_end_ns": 1692845588366975234,
+      "n_eligible": 81
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c00",
+      "split": "val",
+      "start_ns": 1692846880474521897,
+      "end_ns": 1692846897974521897,
+      "nominal_start_ns": 1692846880474521897,
+      "nominal_end_ns": 1692846900474521897,
+      "n_eligible": 81
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c01",
+      "split": "train",
+      "start_ns": 1692846902974521897,
+      "end_ns": 1692846920474521897,
+      "nominal_start_ns": 1692846900474521897,
+      "nominal_end_ns": 1692846920474521897,
+      "n_eligible": 80
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c02",
+      "split": "train",
+      "start_ns": 1692846920474521897,
+      "end_ns": 1692846940474521897,
+      "nominal_start_ns": 1692846920474521897,
+      "nominal_end_ns": 1692846940474521897,
+      "n_eligible": 91
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c03",
+      "split": "train",
+      "start_ns": 1692846940474521897,
+      "end_ns": 1692846960474521897,
+      "nominal_start_ns": 1692846940474521897,
+      "nominal_end_ns": 1692846960474521897,
+      "n_eligible": 85
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c04",
+      "split": "train",
+      "start_ns": 1692846960474521897,
+      "end_ns": 1692846980474521897,
+      "nominal_start_ns": 1692846960474521897,
+      "nominal_end_ns": 1692846980474521897,
+      "n_eligible": 89
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c05",
+      "split": "train",
+      "start_ns": 1692846980474521897,
+      "end_ns": 1692847000474521897,
+      "nominal_start_ns": 1692846980474521897,
+      "nominal_end_ns": 1692847000474521897,
+      "n_eligible": 81
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c06",
+      "split": "train",
+      "start_ns": 1692847000474521897,
+      "end_ns": 1692847017974521897,
+      "nominal_start_ns": 1692847000474521897,
+      "nominal_end_ns": 1692847020474521897,
+      "n_eligible": 82
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c07",
+      "split": "val",
+      "start_ns": 1692847022974521897,
+      "end_ns": 1692847037974521897,
+      "nominal_start_ns": 1692847020474521897,
+      "nominal_end_ns": 1692847040474521897,
+      "n_eligible": 69
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c08",
+      "split": "test",
+      "start_ns": 1692847042974521897,
+      "end_ns": 1692847060474521897,
+      "nominal_start_ns": 1692847040474521897,
+      "nominal_end_ns": 1692847060474521897,
+      "n_eligible": 81
+    },
+    {
+      "recording": "Mavic3",
+      "clip_id": "Mavic3:r0c09",
+      "split": "test",
+      "start_ns": 1692847060474521897,
+      "end_ns": 1692847064682557279,
+      "nominal_start_ns": 1692847060474521897,
+      "nominal_end_ns": 1692847064682557279,
+      "n_eligible": 15
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r0c00",
+      "split": "train",
+      "start_ns": 1692847866170708255,
+      "end_ns": 1692847886170708255,
+      "nominal_start_ns": 1692847866170708255,
+      "nominal_end_ns": 1692847886170708255,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r0c01",
+      "split": "train",
+      "start_ns": 1692847886170708255,
+      "end_ns": 1692847906170708255,
+      "nominal_start_ns": 1692847886170708255,
+      "nominal_end_ns": 1692847906170708255,
+      "n_eligible": 87
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r0c02",
+      "split": "train",
+      "start_ns": 1692847906170708255,
+      "end_ns": 1692847926170708255,
+      "nominal_start_ns": 1692847906170708255,
+      "nominal_end_ns": 1692847926170708255,
+      "n_eligible": 92
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r0c03",
+      "split": "train",
+      "start_ns": 1692847926170708255,
+      "end_ns": 1692847946170708255,
+      "nominal_start_ns": 1692847926170708255,
+      "nominal_end_ns": 1692847946170708255,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r0c04",
+      "split": "train",
+      "start_ns": 1692847946170708255,
+      "end_ns": 1692847950917053806,
+      "nominal_start_ns": 1692847946170708255,
+      "nominal_end_ns": 1692847950917053806,
+      "n_eligible": 19
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r1c00",
+      "split": "train",
+      "start_ns": 1692847960793285014,
+      "end_ns": 1692847980793285014,
+      "nominal_start_ns": 1692847960793285014,
+      "nominal_end_ns": 1692847980793285014,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r1c01",
+      "split": "train",
+      "start_ns": 1692847980793285014,
+      "end_ns": 1692848000793285014,
+      "nominal_start_ns": 1692847980793285014,
+      "nominal_end_ns": 1692848000793285014,
+      "n_eligible": 94
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r1c02",
+      "split": "train",
+      "start_ns": 1692848000793285014,
+      "end_ns": 1692848018293285014,
+      "nominal_start_ns": 1692848000793285014,
+      "nominal_end_ns": 1692848020793285014,
+      "n_eligible": 71
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r1c03",
+      "split": "val",
+      "start_ns": 1692848023293285014,
+      "end_ns": 1692848040793285014,
+      "nominal_start_ns": 1692848020793285014,
+      "nominal_end_ns": 1692848040793285014,
+      "n_eligible": 62
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r1c04",
+      "split": "val",
+      "start_ns": 1692848040793285014,
+      "end_ns": 1692848058293285014,
+      "nominal_start_ns": 1692848040793285014,
+      "nominal_end_ns": 1692848060793285014,
+      "n_eligible": 81
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r1c05",
+      "split": "test",
+      "start_ns": 1692848063293285014,
+      "end_ns": 1692848080793285014,
+      "nominal_start_ns": 1692848060793285014,
+      "nominal_end_ns": 1692848080793285014,
+      "n_eligible": 83
+    },
+    {
+      "recording": "Pham4",
+      "clip_id": "Pham4:r1c06",
+      "split": "test",
+      "start_ns": 1692848080793285014,
+      "end_ns": 1692848093627995274,
+      "nominal_start_ns": 1692848080793285014,
+      "nominal_end_ns": 1692848093627995274,
+      "n_eligible": 58
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c00",
+      "split": "val",
+      "start_ns": 1706258118060655381,
+      "end_ns": 1706258135560655381,
+      "nominal_start_ns": 1706258118060655381,
+      "nominal_end_ns": 1706258138060655381,
+      "n_eligible": 313
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c01",
+      "split": "train",
+      "start_ns": 1706258140560655381,
+      "end_ns": 1706258158060655381,
+      "nominal_start_ns": 1706258138060655381,
+      "nominal_end_ns": 1706258158060655381,
+      "n_eligible": 285
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c02",
+      "split": "train",
+      "start_ns": 1706258158060655381,
+      "end_ns": 1706258175560655381,
+      "nominal_start_ns": 1706258158060655381,
+      "nominal_end_ns": 1706258178060655381,
+      "n_eligible": 316
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c03",
+      "split": "val",
+      "start_ns": 1706258180560655381,
+      "end_ns": 1706258195560655381,
+      "nominal_start_ns": 1706258178060655381,
+      "nominal_end_ns": 1706258198060655381,
+      "n_eligible": 207
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c04",
+      "split": "train",
+      "start_ns": 1706258200560655381,
+      "end_ns": 1706258218060655381,
+      "nominal_start_ns": 1706258198060655381,
+      "nominal_end_ns": 1706258218060655381,
+      "n_eligible": 317
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c05",
+      "split": "train",
+      "start_ns": 1706258218060655381,
+      "end_ns": 1706258238060655381,
+      "nominal_start_ns": 1706258218060655381,
+      "nominal_end_ns": 1706258238060655381,
+      "n_eligible": 369
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c06",
+      "split": "train",
+      "start_ns": 1706258238060655381,
+      "end_ns": 1706258258060655381,
+      "nominal_start_ns": 1706258238060655381,
+      "nominal_end_ns": 1706258258060655381,
+      "n_eligible": 371
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c07",
+      "split": "train",
+      "start_ns": 1706258258060655381,
+      "end_ns": 1706258275560655381,
+      "nominal_start_ns": 1706258258060655381,
+      "nominal_end_ns": 1706258278060655381,
+      "n_eligible": 326
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c08",
+      "split": "test",
+      "start_ns": 1706258280560655381,
+      "end_ns": 1706258298060655381,
+      "nominal_start_ns": 1706258278060655381,
+      "nominal_end_ns": 1706258298060655381,
+      "n_eligible": 255
+    },
+    {
+      "recording": "m300s1",
+      "clip_id": "m300s1:r0c09",
+      "split": "test",
+      "start_ns": 1706258298060655381,
+      "end_ns": 1706258315560655381,
+      "nominal_start_ns": 1706258298060655381,
+      "nominal_end_ns": 1706258318060655381,
+      "n_eligible": 201
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c00",
+      "split": "train",
+      "start_ns": 1706258398188490568,
+      "end_ns": 1706258418188490568,
+      "nominal_start_ns": 1706258398188490568,
+      "nominal_end_ns": 1706258418188490568,
+      "n_eligible": 228
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c01",
+      "split": "train",
+      "start_ns": 1706258418188490568,
+      "end_ns": 1706258438188490568,
+      "nominal_start_ns": 1706258418188490568,
+      "nominal_end_ns": 1706258438188490568,
+      "n_eligible": 285
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c02",
+      "split": "train",
+      "start_ns": 1706258438188490568,
+      "end_ns": 1706258458188490568,
+      "nominal_start_ns": 1706258438188490568,
+      "nominal_end_ns": 1706258458188490568,
+      "n_eligible": 375
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c03",
+      "split": "train",
+      "start_ns": 1706258458188490568,
+      "end_ns": 1706258478188490568,
+      "nominal_start_ns": 1706258458188490568,
+      "nominal_end_ns": 1706258478188490568,
+      "n_eligible": 356
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c04",
+      "split": "train",
+      "start_ns": 1706258478188490568,
+      "end_ns": 1706258498188490568,
+      "nominal_start_ns": 1706258478188490568,
+      "nominal_end_ns": 1706258498188490568,
+      "n_eligible": 373
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c05",
+      "split": "train",
+      "start_ns": 1706258498188490568,
+      "end_ns": 1706258518188490568,
+      "nominal_start_ns": 1706258498188490568,
+      "nominal_end_ns": 1706258518188490568,
+      "n_eligible": 366
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c06",
+      "split": "train",
+      "start_ns": 1706258518188490568,
+      "end_ns": 1706258538188490568,
+      "nominal_start_ns": 1706258518188490568,
+      "nominal_end_ns": 1706258538188490568,
+      "n_eligible": 369
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c07",
+      "split": "train",
+      "start_ns": 1706258538188490568,
+      "end_ns": 1706258558188490568,
+      "nominal_start_ns": 1706258538188490568,
+      "nominal_end_ns": 1706258558188490568,
+      "n_eligible": 372
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c08",
+      "split": "train",
+      "start_ns": 1706258558188490568,
+      "end_ns": 1706258578188490568,
+      "nominal_start_ns": 1706258558188490568,
+      "nominal_end_ns": 1706258578188490568,
+      "n_eligible": 369
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c09",
+      "split": "train",
+      "start_ns": 1706258578188490568,
+      "end_ns": 1706258598188490568,
+      "nominal_start_ns": 1706258578188490568,
+      "nominal_end_ns": 1706258598188490568,
+      "n_eligible": 377
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r0c10",
+      "split": "train",
+      "start_ns": 1706258598188490568,
+      "end_ns": 1706258604854517315,
+      "nominal_start_ns": 1706258598188490568,
+      "nominal_end_ns": 1706258604854517315,
+      "n_eligible": 43
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r1c00",
+      "split": "train",
+      "start_ns": 1706258606971656718,
+      "end_ns": 1706258626971656718,
+      "nominal_start_ns": 1706258606971656718,
+      "nominal_end_ns": 1706258626971656718,
+      "n_eligible": 609
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r1c01",
+      "split": "train",
+      "start_ns": 1706258626971656718,
+      "end_ns": 1706258644471656718,
+      "nominal_start_ns": 1706258626971656718,
+      "nominal_end_ns": 1706258646971656718,
+      "n_eligible": 377
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r1c02",
+      "split": "val",
+      "start_ns": 1706258649471656718,
+      "end_ns": 1706258666971656718,
+      "nominal_start_ns": 1706258646971656718,
+      "nominal_end_ns": 1706258666971656718,
+      "n_eligible": 319
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r1c03",
+      "split": "val",
+      "start_ns": 1706258666971656718,
+      "end_ns": 1706258686971656718,
+      "nominal_start_ns": 1706258666971656718,
+      "nominal_end_ns": 1706258686971656718,
+      "n_eligible": 368
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r1c04",
+      "split": "val",
+      "start_ns": 1706258686971656718,
+      "end_ns": 1706258704471656718,
+      "nominal_start_ns": 1706258686971656718,
+      "nominal_end_ns": 1706258706971656718,
+      "n_eligible": 326
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r1c05",
+      "split": "test",
+      "start_ns": 1706258709471656718,
+      "end_ns": 1706258726971656718,
+      "nominal_start_ns": 1706258706971656718,
+      "nominal_end_ns": 1706258726971656718,
+      "n_eligible": 323
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r1c06",
+      "split": "test",
+      "start_ns": 1706258726971656718,
+      "end_ns": 1706258746971656718,
+      "nominal_start_ns": 1706258726971656718,
+      "nominal_end_ns": 1706258746971656718,
+      "n_eligible": 372
+    },
+    {
+      "recording": "m300s2",
+      "clip_id": "m300s2:r1c07",
+      "split": "test",
+      "start_ns": 1706258746971656718,
+      "end_ns": 1706258758850602928,
+      "nominal_start_ns": 1706258746971656718,
+      "nominal_end_ns": 1706258758850602928,
+      "n_eligible": 197
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c00",
+      "split": "train",
+      "start_ns": 1706256997275606149,
+      "end_ns": 1706257017275606149,
+      "nominal_start_ns": 1706256997275606149,
+      "nominal_end_ns": 1706257017275606149,
+      "n_eligible": 255
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c01",
+      "split": "train",
+      "start_ns": 1706257017275606149,
+      "end_ns": 1706257037275606149,
+      "nominal_start_ns": 1706257017275606149,
+      "nominal_end_ns": 1706257037275606149,
+      "n_eligible": 360
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c02",
+      "split": "train",
+      "start_ns": 1706257037275606149,
+      "end_ns": 1706257057275606149,
+      "nominal_start_ns": 1706257037275606149,
+      "nominal_end_ns": 1706257057275606149,
+      "n_eligible": 361
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c03",
+      "split": "train",
+      "start_ns": 1706257057275606149,
+      "end_ns": 1706257077275606149,
+      "nominal_start_ns": 1706257057275606149,
+      "nominal_end_ns": 1706257077275606149,
+      "n_eligible": 372
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c04",
+      "split": "train",
+      "start_ns": 1706257077275606149,
+      "end_ns": 1706257097275606149,
+      "nominal_start_ns": 1706257077275606149,
+      "nominal_end_ns": 1706257097275606149,
+      "n_eligible": 365
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c05",
+      "split": "train",
+      "start_ns": 1706257097275606149,
+      "end_ns": 1706257117275606149,
+      "nominal_start_ns": 1706257097275606149,
+      "nominal_end_ns": 1706257117275606149,
+      "n_eligible": 370
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c06",
+      "split": "train",
+      "start_ns": 1706257117275606149,
+      "end_ns": 1706257137275606149,
+      "nominal_start_ns": 1706257117275606149,
+      "nominal_end_ns": 1706257137275606149,
+      "n_eligible": 366
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c07",
+      "split": "train",
+      "start_ns": 1706257137275606149,
+      "end_ns": 1706257157275606149,
+      "nominal_start_ns": 1706257137275606149,
+      "nominal_end_ns": 1706257157275606149,
+      "n_eligible": 367
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c08",
+      "split": "train",
+      "start_ns": 1706257157275606149,
+      "end_ns": 1706257177275606149,
+      "nominal_start_ns": 1706257157275606149,
+      "nominal_end_ns": 1706257177275606149,
+      "n_eligible": 362
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c09",
+      "split": "train",
+      "start_ns": 1706257177275606149,
+      "end_ns": 1706257197275606149,
+      "nominal_start_ns": 1706257177275606149,
+      "nominal_end_ns": 1706257197275606149,
+      "n_eligible": 373
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c10",
+      "split": "train",
+      "start_ns": 1706257197275606149,
+      "end_ns": 1706257217275606149,
+      "nominal_start_ns": 1706257197275606149,
+      "nominal_end_ns": 1706257217275606149,
+      "n_eligible": 370
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c11",
+      "split": "train",
+      "start_ns": 1706257217275606149,
+      "end_ns": 1706257237275606149,
+      "nominal_start_ns": 1706257217275606149,
+      "nominal_end_ns": 1706257237275606149,
+      "n_eligible": 373
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c12",
+      "split": "train",
+      "start_ns": 1706257237275606149,
+      "end_ns": 1706257257275606149,
+      "nominal_start_ns": 1706257237275606149,
+      "nominal_end_ns": 1706257257275606149,
+      "n_eligible": 368
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c13",
+      "split": "train",
+      "start_ns": 1706257257275606149,
+      "end_ns": 1706257277275606149,
+      "nominal_start_ns": 1706257257275606149,
+      "nominal_end_ns": 1706257277275606149,
+      "n_eligible": 374
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c14",
+      "split": "train",
+      "start_ns": 1706257277275606149,
+      "end_ns": 1706257297275606149,
+      "nominal_start_ns": 1706257277275606149,
+      "nominal_end_ns": 1706257297275606149,
+      "n_eligible": 366
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c15",
+      "split": "train",
+      "start_ns": 1706257297275606149,
+      "end_ns": 1706257314775606149,
+      "nominal_start_ns": 1706257297275606149,
+      "nominal_end_ns": 1706257317275606149,
+      "n_eligible": 320
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c16",
+      "split": "val",
+      "start_ns": 1706257319775606149,
+      "end_ns": 1706257337275606149,
+      "nominal_start_ns": 1706257317275606149,
+      "nominal_end_ns": 1706257337275606149,
+      "n_eligible": 325
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c17",
+      "split": "val",
+      "start_ns": 1706257337275606149,
+      "end_ns": 1706257357275606149,
+      "nominal_start_ns": 1706257337275606149,
+      "nominal_end_ns": 1706257357275606149,
+      "n_eligible": 371
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c18",
+      "split": "val",
+      "start_ns": 1706257357275606149,
+      "end_ns": 1706257377275606149,
+      "nominal_start_ns": 1706257357275606149,
+      "nominal_end_ns": 1706257377275606149,
+      "n_eligible": 368
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c19",
+      "split": "val",
+      "start_ns": 1706257377275606149,
+      "end_ns": 1706257394775606149,
+      "nominal_start_ns": 1706257377275606149,
+      "nominal_end_ns": 1706257397275606149,
+      "n_eligible": 315
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c20",
+      "split": "test",
+      "start_ns": 1706257399775606149,
+      "end_ns": 1706257417275606149,
+      "nominal_start_ns": 1706257397275606149,
+      "nominal_end_ns": 1706257417275606149,
+      "n_eligible": 322
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c21",
+      "split": "test",
+      "start_ns": 1706257417275606149,
+      "end_ns": 1706257437275606149,
+      "nominal_start_ns": 1706257417275606149,
+      "nominal_end_ns": 1706257437275606149,
+      "n_eligible": 371
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c22",
+      "split": "test",
+      "start_ns": 1706257437275606149,
+      "end_ns": 1706257457275606149,
+      "nominal_start_ns": 1706257437275606149,
+      "nominal_end_ns": 1706257457275606149,
+      "n_eligible": 368
+    },
+    {
+      "recording": "m30s1",
+      "clip_id": "m30s1:r0c23",
+      "split": "test",
+      "start_ns": 1706257457275606149,
+      "end_ns": 1706257459392772222,
+      "nominal_start_ns": 1706257457275606149,
+      "nominal_end_ns": 1706257459392772222,
+      "n_eligible": 22
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c00",
+      "split": "train",
+      "start_ns": 1706257469193415107,
+      "end_ns": 1706257489193415107,
+      "nominal_start_ns": 1706257469193415107,
+      "nominal_end_ns": 1706257489193415107,
+      "n_eligible": 376
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c01",
+      "split": "train",
+      "start_ns": 1706257489193415107,
+      "end_ns": 1706257506693415107,
+      "nominal_start_ns": 1706257489193415107,
+      "nominal_end_ns": 1706257509193415107,
+      "n_eligible": 323
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c02",
+      "split": "test",
+      "start_ns": 1706257511693415107,
+      "end_ns": 1706257526693415107,
+      "nominal_start_ns": 1706257509193415107,
+      "nominal_end_ns": 1706257529193415107,
+      "n_eligible": 273
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c03",
+      "split": "val",
+      "start_ns": 1706257531693415107,
+      "end_ns": 1706257546693415107,
+      "nominal_start_ns": 1706257529193415107,
+      "nominal_end_ns": 1706257549193415107,
+      "n_eligible": 255
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c04",
+      "split": "train",
+      "start_ns": 1706257551693415107,
+      "end_ns": 1706257569193415107,
+      "nominal_start_ns": 1706257549193415107,
+      "nominal_end_ns": 1706257569193415107,
+      "n_eligible": 326
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c05",
+      "split": "train",
+      "start_ns": 1706257569193415107,
+      "end_ns": 1706257589193415107,
+      "nominal_start_ns": 1706257569193415107,
+      "nominal_end_ns": 1706257589193415107,
+      "n_eligible": 371
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c06",
+      "split": "train",
+      "start_ns": 1706257589193415107,
+      "end_ns": 1706257606693415107,
+      "nominal_start_ns": 1706257589193415107,
+      "nominal_end_ns": 1706257609193415107,
+      "n_eligible": 322
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c07",
+      "split": "val",
+      "start_ns": 1706257611693415107,
+      "end_ns": 1706257626693415107,
+      "nominal_start_ns": 1706257609193415107,
+      "nominal_end_ns": 1706257629193415107,
+      "n_eligible": 279
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c08",
+      "split": "train",
+      "start_ns": 1706257631693415107,
+      "end_ns": 1706257646693415107,
+      "nominal_start_ns": 1706257629193415107,
+      "nominal_end_ns": 1706257649193415107,
+      "n_eligible": 272
+    },
+    {
+      "recording": "m30s2",
+      "clip_id": "m30s2:r0c09",
+      "split": "test",
+      "start_ns": 1706257651693415107,
+      "end_ns": 1706257667448763135,
+      "nominal_start_ns": 1706257649193415107,
+      "nominal_end_ns": 1706257667448763135,
+      "n_eligible": 292
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c00",
+      "split": "train",
+      "start_ns": 1706254835554519442,
+      "end_ns": 1706254855554519442,
+      "nominal_start_ns": 1706254835554519442,
+      "nominal_end_ns": 1706254855554519442,
+      "n_eligible": 398
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c01",
+      "split": "train",
+      "start_ns": 1706254855554519442,
+      "end_ns": 1706254875554519442,
+      "nominal_start_ns": 1706254855554519442,
+      "nominal_end_ns": 1706254875554519442,
+      "n_eligible": 613
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c02",
+      "split": "train",
+      "start_ns": 1706254875554519442,
+      "end_ns": 1706254895554519442,
+      "nominal_start_ns": 1706254875554519442,
+      "nominal_end_ns": 1706254895554519442,
+      "n_eligible": 424
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c03",
+      "split": "train",
+      "start_ns": 1706254895554519442,
+      "end_ns": 1706254915554519442,
+      "nominal_start_ns": 1706254895554519442,
+      "nominal_end_ns": 1706254915554519442,
+      "n_eligible": 349
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c04",
+      "split": "train",
+      "start_ns": 1706254915554519442,
+      "end_ns": 1706254935554519442,
+      "nominal_start_ns": 1706254915554519442,
+      "nominal_end_ns": 1706254935554519442,
+      "n_eligible": 348
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c05",
+      "split": "train",
+      "start_ns": 1706254935554519442,
+      "end_ns": 1706254955554519442,
+      "nominal_start_ns": 1706254935554519442,
+      "nominal_end_ns": 1706254955554519442,
+      "n_eligible": 317
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c06",
+      "split": "train",
+      "start_ns": 1706254955554519442,
+      "end_ns": 1706254975554519442,
+      "nominal_start_ns": 1706254955554519442,
+      "nominal_end_ns": 1706254975554519442,
+      "n_eligible": 346
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c07",
+      "split": "train",
+      "start_ns": 1706254975554519442,
+      "end_ns": 1706254995554519442,
+      "nominal_start_ns": 1706254975554519442,
+      "nominal_end_ns": 1706254995554519442,
+      "n_eligible": 366
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c08",
+      "split": "train",
+      "start_ns": 1706254995554519442,
+      "end_ns": 1706255015554519442,
+      "nominal_start_ns": 1706254995554519442,
+      "nominal_end_ns": 1706255015554519442,
+      "n_eligible": 361
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c09",
+      "split": "train",
+      "start_ns": 1706255015554519442,
+      "end_ns": 1706255035554519442,
+      "nominal_start_ns": 1706255015554519442,
+      "nominal_end_ns": 1706255035554519442,
+      "n_eligible": 362
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c10",
+      "split": "train",
+      "start_ns": 1706255035554519442,
+      "end_ns": 1706255055554519442,
+      "nominal_start_ns": 1706255035554519442,
+      "nominal_end_ns": 1706255055554519442,
+      "n_eligible": 365
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c11",
+      "split": "train",
+      "start_ns": 1706255055554519442,
+      "end_ns": 1706255075554519442,
+      "nominal_start_ns": 1706255055554519442,
+      "nominal_end_ns": 1706255075554519442,
+      "n_eligible": 390
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c12",
+      "split": "train",
+      "start_ns": 1706255075554519442,
+      "end_ns": 1706255095554519442,
+      "nominal_start_ns": 1706255075554519442,
+      "nominal_end_ns": 1706255095554519442,
+      "n_eligible": 616
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c13",
+      "split": "train",
+      "start_ns": 1706255095554519442,
+      "end_ns": 1706255115554519442,
+      "nominal_start_ns": 1706255095554519442,
+      "nominal_end_ns": 1706255115554519442,
+      "n_eligible": 619
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c14",
+      "split": "train",
+      "start_ns": 1706255115554519442,
+      "end_ns": 1706255135554519442,
+      "nominal_start_ns": 1706255115554519442,
+      "nominal_end_ns": 1706255135554519442,
+      "n_eligible": 404
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c15",
+      "split": "train",
+      "start_ns": 1706255135554519442,
+      "end_ns": 1706255155554519442,
+      "nominal_start_ns": 1706255135554519442,
+      "nominal_end_ns": 1706255155554519442,
+      "n_eligible": 372
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c16",
+      "split": "train",
+      "start_ns": 1706255155554519442,
+      "end_ns": 1706255175554519442,
+      "nominal_start_ns": 1706255155554519442,
+      "nominal_end_ns": 1706255175554519442,
+      "n_eligible": 369
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c17",
+      "split": "train",
+      "start_ns": 1706255175554519442,
+      "end_ns": 1706255195554519442,
+      "nominal_start_ns": 1706255175554519442,
+      "nominal_end_ns": 1706255195554519442,
+      "n_eligible": 354
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c18",
+      "split": "train",
+      "start_ns": 1706255195554519442,
+      "end_ns": 1706255215554519442,
+      "nominal_start_ns": 1706255195554519442,
+      "nominal_end_ns": 1706255215554519442,
+      "n_eligible": 364
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c19",
+      "split": "train",
+      "start_ns": 1706255215554519442,
+      "end_ns": 1706255235554519442,
+      "nominal_start_ns": 1706255215554519442,
+      "nominal_end_ns": 1706255235554519442,
+      "n_eligible": 347
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c20",
+      "split": "train",
+      "start_ns": 1706255235554519442,
+      "end_ns": 1706255255554519442,
+      "nominal_start_ns": 1706255235554519442,
+      "nominal_end_ns": 1706255255554519442,
+      "n_eligible": 364
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c21",
+      "split": "train",
+      "start_ns": 1706255255554519442,
+      "end_ns": 1706255275554519442,
+      "nominal_start_ns": 1706255255554519442,
+      "nominal_end_ns": 1706255275554519442,
+      "n_eligible": 362
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c22",
+      "split": "train",
+      "start_ns": 1706255275554519442,
+      "end_ns": 1706255295554519442,
+      "nominal_start_ns": 1706255275554519442,
+      "nominal_end_ns": 1706255295554519442,
+      "n_eligible": 362
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c23",
+      "split": "train",
+      "start_ns": 1706255295554519442,
+      "end_ns": 1706255315554519442,
+      "nominal_start_ns": 1706255295554519442,
+      "nominal_end_ns": 1706255315554519442,
+      "n_eligible": 358
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c24",
+      "split": "train",
+      "start_ns": 1706255315554519442,
+      "end_ns": 1706255335554519442,
+      "nominal_start_ns": 1706255315554519442,
+      "nominal_end_ns": 1706255335554519442,
+      "n_eligible": 364
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c25",
+      "split": "train",
+      "start_ns": 1706255335554519442,
+      "end_ns": 1706255355554519442,
+      "nominal_start_ns": 1706255335554519442,
+      "nominal_end_ns": 1706255355554519442,
+      "n_eligible": 368
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c26",
+      "split": "train",
+      "start_ns": 1706255355554519442,
+      "end_ns": 1706255375554519442,
+      "nominal_start_ns": 1706255355554519442,
+      "nominal_end_ns": 1706255375554519442,
+      "n_eligible": 354
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c27",
+      "split": "train",
+      "start_ns": 1706255375554519442,
+      "end_ns": 1706255393054519442,
+      "nominal_start_ns": 1706255375554519442,
+      "nominal_end_ns": 1706255395554519442,
+      "n_eligible": 313
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c28",
+      "split": "val",
+      "start_ns": 1706255398054519442,
+      "end_ns": 1706255415554519442,
+      "nominal_start_ns": 1706255395554519442,
+      "nominal_end_ns": 1706255415554519442,
+      "n_eligible": 318
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c29",
+      "split": "val",
+      "start_ns": 1706255415554519442,
+      "end_ns": 1706255435554519442,
+      "nominal_start_ns": 1706255415554519442,
+      "nominal_end_ns": 1706255435554519442,
+      "n_eligible": 362
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c30",
+      "split": "val",
+      "start_ns": 1706255435554519442,
+      "end_ns": 1706255455554519442,
+      "nominal_start_ns": 1706255435554519442,
+      "nominal_end_ns": 1706255455554519442,
+      "n_eligible": 372
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c31",
+      "split": "val",
+      "start_ns": 1706255455554519442,
+      "end_ns": 1706255475554519442,
+      "nominal_start_ns": 1706255455554519442,
+      "nominal_end_ns": 1706255475554519442,
+      "n_eligible": 361
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c32",
+      "split": "val",
+      "start_ns": 1706255475554519442,
+      "end_ns": 1706255495554519442,
+      "nominal_start_ns": 1706255475554519442,
+      "nominal_end_ns": 1706255495554519442,
+      "n_eligible": 354
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c33",
+      "split": "val",
+      "start_ns": 1706255495554519442,
+      "end_ns": 1706255515554519442,
+      "nominal_start_ns": 1706255495554519442,
+      "nominal_end_ns": 1706255515554519442,
+      "n_eligible": 363
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c34",
+      "split": "val",
+      "start_ns": 1706255515554519442,
+      "end_ns": 1706255533054519442,
+      "nominal_start_ns": 1706255515554519442,
+      "nominal_end_ns": 1706255535554519442,
+      "n_eligible": 202
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c35",
+      "split": "test",
+      "start_ns": 1706255538054519442,
+      "end_ns": 1706255555554519442,
+      "nominal_start_ns": 1706255535554519442,
+      "nominal_end_ns": 1706255555554519442,
+      "n_eligible": 168
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c36",
+      "split": "test",
+      "start_ns": 1706255555554519442,
+      "end_ns": 1706255575554519442,
+      "nominal_start_ns": 1706255555554519442,
+      "nominal_end_ns": 1706255575554519442,
+      "n_eligible": 348
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c37",
+      "split": "test",
+      "start_ns": 1706255575554519442,
+      "end_ns": 1706255595554519442,
+      "nominal_start_ns": 1706255575554519442,
+      "nominal_end_ns": 1706255595554519442,
+      "n_eligible": 372
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c38",
+      "split": "test",
+      "start_ns": 1706255595554519442,
+      "end_ns": 1706255615554519442,
+      "nominal_start_ns": 1706255595554519442,
+      "nominal_end_ns": 1706255615554519442,
+      "n_eligible": 374
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c39",
+      "split": "test",
+      "start_ns": 1706255615554519442,
+      "end_ns": 1706255635554519442,
+      "nominal_start_ns": 1706255615554519442,
+      "nominal_end_ns": 1706255635554519442,
+      "n_eligible": 325
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c40",
+      "split": "test",
+      "start_ns": 1706255635554519442,
+      "end_ns": 1706255655554519442,
+      "nominal_start_ns": 1706255635554519442,
+      "nominal_end_ns": 1706255655554519442,
+      "n_eligible": 616
+    },
+    {
+      "recording": "m3e",
+      "clip_id": "m3e:r0c41",
+      "split": "test",
+      "start_ns": 1706255655554519442,
+      "end_ns": 1706255661766531816,
+      "nominal_start_ns": 1706255655554519442,
+      "nominal_end_ns": 1706255661766531816,
+      "n_eligible": 170
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c00",
+      "split": "train",
+      "start_ns": 1706255975304637455,
+      "end_ns": 1706255995304637455,
+      "nominal_start_ns": 1706255975304637455,
+      "nominal_end_ns": 1706255995304637455,
+      "n_eligible": 371
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c01",
+      "split": "train",
+      "start_ns": 1706255995304637455,
+      "end_ns": 1706256015304637455,
+      "nominal_start_ns": 1706255995304637455,
+      "nominal_end_ns": 1706256015304637455,
+      "n_eligible": 357
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c02",
+      "split": "train",
+      "start_ns": 1706256015304637455,
+      "end_ns": 1706256035304637455,
+      "nominal_start_ns": 1706256015304637455,
+      "nominal_end_ns": 1706256035304637455,
+      "n_eligible": 368
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c03",
+      "split": "train",
+      "start_ns": 1706256035304637455,
+      "end_ns": 1706256055304637455,
+      "nominal_start_ns": 1706256035304637455,
+      "nominal_end_ns": 1706256055304637455,
+      "n_eligible": 344
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c04",
+      "split": "train",
+      "start_ns": 1706256055304637455,
+      "end_ns": 1706256075304637455,
+      "nominal_start_ns": 1706256055304637455,
+      "nominal_end_ns": 1706256075304637455,
+      "n_eligible": 293
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c05",
+      "split": "train",
+      "start_ns": 1706256075304637455,
+      "end_ns": 1706256095304637455,
+      "nominal_start_ns": 1706256075304637455,
+      "nominal_end_ns": 1706256095304637455,
+      "n_eligible": 555
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c06",
+      "split": "train",
+      "start_ns": 1706256095304637455,
+      "end_ns": 1706256115304637455,
+      "nominal_start_ns": 1706256095304637455,
+      "nominal_end_ns": 1706256115304637455,
+      "n_eligible": 365
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c07",
+      "split": "train",
+      "start_ns": 1706256115304637455,
+      "end_ns": 1706256135304637455,
+      "nominal_start_ns": 1706256115304637455,
+      "nominal_end_ns": 1706256135304637455,
+      "n_eligible": 372
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c08",
+      "split": "train",
+      "start_ns": 1706256135304637455,
+      "end_ns": 1706256155304637455,
+      "nominal_start_ns": 1706256135304637455,
+      "nominal_end_ns": 1706256155304637455,
+      "n_eligible": 371
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c09",
+      "split": "train",
+      "start_ns": 1706256155304637455,
+      "end_ns": 1706256175304637455,
+      "nominal_start_ns": 1706256155304637455,
+      "nominal_end_ns": 1706256175304637455,
+      "n_eligible": 365
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c10",
+      "split": "train",
+      "start_ns": 1706256175304637455,
+      "end_ns": 1706256192804637455,
+      "nominal_start_ns": 1706256175304637455,
+      "nominal_end_ns": 1706256195304637455,
+      "n_eligible": 319
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c11",
+      "split": "val",
+      "start_ns": 1706256197804637455,
+      "end_ns": 1706256215304637455,
+      "nominal_start_ns": 1706256195304637455,
+      "nominal_end_ns": 1706256215304637455,
+      "n_eligible": 323
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c12",
+      "split": "val",
+      "start_ns": 1706256215304637455,
+      "end_ns": 1706256235304637455,
+      "nominal_start_ns": 1706256215304637455,
+      "nominal_end_ns": 1706256235304637455,
+      "n_eligible": 376
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c13",
+      "split": "val",
+      "start_ns": 1706256235304637455,
+      "end_ns": 1706256252804637455,
+      "nominal_start_ns": 1706256235304637455,
+      "nominal_end_ns": 1706256255304637455,
+      "n_eligible": 300
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c14",
+      "split": "test",
+      "start_ns": 1706256257804637455,
+      "end_ns": 1706256275304637455,
+      "nominal_start_ns": 1706256255304637455,
+      "nominal_end_ns": 1706256275304637455,
+      "n_eligible": 206
+    },
+    {
+      "recording": "p4s1",
+      "clip_id": "p4s1:r0c15",
+      "split": "test",
+      "start_ns": 1706256275304637455,
+      "end_ns": 1706256291072669070,
+      "nominal_start_ns": 1706256275304637455,
+      "nominal_end_ns": 1706256291072669070,
+      "n_eligible": 480
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c00",
+      "split": "train",
+      "start_ns": 1706256386418634459,
+      "end_ns": 1706256406418634459,
+      "nominal_start_ns": 1706256386418634459,
+      "nominal_end_ns": 1706256406418634459,
+      "n_eligible": 340
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c01",
+      "split": "train",
+      "start_ns": 1706256406418634459,
+      "end_ns": 1706256426418634459,
+      "nominal_start_ns": 1706256406418634459,
+      "nominal_end_ns": 1706256426418634459,
+      "n_eligible": 353
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c02",
+      "split": "train",
+      "start_ns": 1706256426418634459,
+      "end_ns": 1706256446418634459,
+      "nominal_start_ns": 1706256426418634459,
+      "nominal_end_ns": 1706256446418634459,
+      "n_eligible": 446
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c03",
+      "split": "train",
+      "start_ns": 1706256446418634459,
+      "end_ns": 1706256466418634459,
+      "nominal_start_ns": 1706256446418634459,
+      "nominal_end_ns": 1706256466418634459,
+      "n_eligible": 297
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c04",
+      "split": "train",
+      "start_ns": 1706256466418634459,
+      "end_ns": 1706256486418634459,
+      "nominal_start_ns": 1706256466418634459,
+      "nominal_end_ns": 1706256486418634459,
+      "n_eligible": 612
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c05",
+      "split": "train",
+      "start_ns": 1706256486418634459,
+      "end_ns": 1706256506418634459,
+      "nominal_start_ns": 1706256486418634459,
+      "nominal_end_ns": 1706256506418634459,
+      "n_eligible": 534
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c06",
+      "split": "train",
+      "start_ns": 1706256506418634459,
+      "end_ns": 1706256526418634459,
+      "nominal_start_ns": 1706256506418634459,
+      "nominal_end_ns": 1706256526418634459,
+      "n_eligible": 355
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c07",
+      "split": "train",
+      "start_ns": 1706256526418634459,
+      "end_ns": 1706256546418634459,
+      "nominal_start_ns": 1706256526418634459,
+      "nominal_end_ns": 1706256546418634459,
+      "n_eligible": 368
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c08",
+      "split": "train",
+      "start_ns": 1706256546418634459,
+      "end_ns": 1706256566418634459,
+      "nominal_start_ns": 1706256546418634459,
+      "nominal_end_ns": 1706256566418634459,
+      "n_eligible": 365
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c09",
+      "split": "train",
+      "start_ns": 1706256566418634459,
+      "end_ns": 1706256586418634459,
+      "nominal_start_ns": 1706256566418634459,
+      "nominal_end_ns": 1706256586418634459,
+      "n_eligible": 249
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c10",
+      "split": "train",
+      "start_ns": 1706256586418634459,
+      "end_ns": 1706256606418634459,
+      "nominal_start_ns": 1706256586418634459,
+      "nominal_end_ns": 1706256606418634459,
+      "n_eligible": 416
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c11",
+      "split": "train",
+      "start_ns": 1706256606418634459,
+      "end_ns": 1706256626418634459,
+      "nominal_start_ns": 1706256606418634459,
+      "nominal_end_ns": 1706256626418634459,
+      "n_eligible": 341
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c12",
+      "split": "train",
+      "start_ns": 1706256626418634459,
+      "end_ns": 1706256646418634459,
+      "nominal_start_ns": 1706256626418634459,
+      "nominal_end_ns": 1706256646418634459,
+      "n_eligible": 355
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c13",
+      "split": "train",
+      "start_ns": 1706256646418634459,
+      "end_ns": 1706256666418634459,
+      "nominal_start_ns": 1706256646418634459,
+      "nominal_end_ns": 1706256666418634459,
+      "n_eligible": 361
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c14",
+      "split": "train",
+      "start_ns": 1706256666418634459,
+      "end_ns": 1706256683918634459,
+      "nominal_start_ns": 1706256666418634459,
+      "nominal_end_ns": 1706256686418634459,
+      "n_eligible": 319
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c15",
+      "split": "val",
+      "start_ns": 1706256688918634459,
+      "end_ns": 1706256706418634459,
+      "nominal_start_ns": 1706256686418634459,
+      "nominal_end_ns": 1706256706418634459,
+      "n_eligible": 294
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c16",
+      "split": "val",
+      "start_ns": 1706256706418634459,
+      "end_ns": 1706256726418634459,
+      "nominal_start_ns": 1706256706418634459,
+      "nominal_end_ns": 1706256726418634459,
+      "n_eligible": 362
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c17",
+      "split": "val",
+      "start_ns": 1706256726418634459,
+      "end_ns": 1706256746418634459,
+      "nominal_start_ns": 1706256726418634459,
+      "nominal_end_ns": 1706256746418634459,
+      "n_eligible": 366
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c18",
+      "split": "val",
+      "start_ns": 1706256746418634459,
+      "end_ns": 1706256763918634459,
+      "nominal_start_ns": 1706256746418634459,
+      "nominal_end_ns": 1706256766418634459,
+      "n_eligible": 310
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c19",
+      "split": "test",
+      "start_ns": 1706256768918634459,
+      "end_ns": 1706256786418634459,
+      "nominal_start_ns": 1706256766418634459,
+      "nominal_end_ns": 1706256786418634459,
+      "n_eligible": 324
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c20",
+      "split": "test",
+      "start_ns": 1706256786418634459,
+      "end_ns": 1706256806418634459,
+      "nominal_start_ns": 1706256786418634459,
+      "nominal_end_ns": 1706256806418634459,
+      "n_eligible": 373
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c21",
+      "split": "test",
+      "start_ns": 1706256806418634459,
+      "end_ns": 1706256826418634459,
+      "nominal_start_ns": 1706256806418634459,
+      "nominal_end_ns": 1706256826418634459,
+      "n_eligible": 362
+    },
+    {
+      "recording": "p4s2",
+      "clip_id": "p4s2:r0c22",
+      "split": "test",
+      "start_ns": 1706256826418634459,
+      "end_ns": 1706256830321597000,
+      "nominal_start_ns": 1706256826418634459,
+      "nominal_end_ns": 1706256830321597000,
+      "n_eligible": 31
+    }
+  ]
+}

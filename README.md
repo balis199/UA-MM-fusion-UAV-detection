@@ -36,7 +36,7 @@ Project structure adapted from am00ma/thesis-template.
 │       ├── check_alignment_per_sequence.py  # marimo app: per-sequence fits with outlier handling (none/mad/ransac)
 │       └── predict_thermal_edtc.ipynb  # first thermal predictions with edtc_yolov5s.pt
 │   └── mmaud/                          # MMAUD exploration (jupyter/marimo)
-│       ├── check.ipynb                 # pull a tiny all-modalities MMAUD slice from Hugging Face into data/MMAUD/ and display it
+│       ├── check.ipynb                 # display a tiny MMAUD sample from disk or Hugging Face
 │       └── replay_rosbag.py            # marimo app: watch the selected sequence's bags in the Rerun viewer
 ├── scripts/
 │   ├── serve_datasette.py              # generic: serve any dataset's index.db in datasette (defaults to Anti-UAV)
@@ -199,11 +199,12 @@ train_v = fm.with_transform(train_transform)  # swap transforms on a copy
 ## Dataset: MMAUD (next)
 
 MMAUD is the active dataset (Anti-UAV is paused, see "Current status"). The raw data is
-not in the repo (`/data` is gitignored). `notebooks/mmaud/check.ipynb` already pulls a
-tiny time-aligned slice showing all modalities (stereo image, both LiDARs, radar, Leica
-ground truth, audio prefix; ~7 MB) from
-[Yuan-Shenghai/MMAUD](https://huggingface.co/datasets/Yuan-Shenghai/MMAUD) on Hugging
-Face into `data/MMAUD/` (`MMAUD_DATA_DIR` in `src/thesis/paths.py`; defaults to `D:\MMAUD` on the external disk, falling back to `data/MMAUD/` in the repo, overridable via the `MMAUD_DATA_DIR` environment variable) via `huggingface_hub`.
+not in the repo (`/data` is gitignored). `notebooks/mmaud/check.ipynb` shows a
+tiny time-aligned slice (stereo image, both LiDARs, radar, Leica ground truth) and a
+separate audio clip. It checks `MMAUD_DATA_DIR` first (defaults to `D:\MMAUD`, falling
+back to `data/MMAUD/`). Missing sample files go into the
+[Hugging Face](https://huggingface.co/datasets/Yuan-Shenghai/MMAUD) cache; missing
+audio is streamed as a prefix.
 Import the full dataset (all 83k+ files, all sequences and modalities) with
 `uv run python scripts/mmaud/download.py`). From there it
 follows the same pipeline shape as Anti-UAV (sqlite index -> torch Dataset over the
@@ -318,9 +319,10 @@ The `Config` dataclass in `src/thesis/config.py` holds run settings: data dir/sp
 
 ## Branches
 
-- `torch-dataloader` (checked out) - dataloader + model weights + EDTC prediction notebook + repo restructure
-- `main` - preprocessing + indexing + alignment exploration (PR #1 merged)
-- `alignment-exploration` - the alignment-analysis branch (merged into main)
+- `Data-exploration`: MMAUD derived-data inspection. Extraction supports JPEG,
+  Parquet and WAV, and the derived files are being built on the external drive.
+- `main`: default integration branch.
+- `alignment-exploration`: earlier Anti-UAV alignment analysis.
 
 ## License
 
