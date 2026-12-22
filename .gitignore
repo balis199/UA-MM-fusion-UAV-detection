@@ -18,6 +18,7 @@
 __pycache__/
 .ruff_cache/
 .ipynb_checkpoints/
+__marimo__/
 events.out.*
 
 # linux environment files
@@ -30,3 +31,6 @@ events.out.*
 
 # user files
 .venv/
+
+# development files (tests)
+/tests/
