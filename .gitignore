@@ -30,3 +30,6 @@ events.out.*
 
 # user files
 .venv/
+
+# development files (tests)
+/tests/
