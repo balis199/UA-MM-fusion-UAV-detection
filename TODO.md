@@ -4,9 +4,8 @@ Plans live here (and on the mirrored Obsidian todo board) only. Other files/note
 
 ## MMAUD
 
-Current priority, in order: design the evaluation splits, create the SQLite
-database, build the PyTorch dataloader for RGB and audio, then train the first
-RGB and audio prototypes on V1.
+Current priority: check the existing V1 SQLite index, smoke-test audio
+loading, build the RGB loader, and train the first prototypes.
 
 Anti-UAV is paused for now; MMAUD is the current pivot. Same pipeline shape as
 Anti-UAV, in dataset-specific folders: `src/thesis/mmaud/`, `scripts/mmaud/`,
