@@ -10,6 +10,8 @@
 
 set -euo pipefail
 
+epochs="${1:?pass the epoch count}"
+model="${2:-av-dtec}"
 export MMAUD_DATA_DIR="${MMAUD_DATA_DIR:-/scratch-shared/$USER/MMAUD}"
 test -r "$MMAUD_DATA_DIR/index.db" || {
     echo "Missing readable index: $MMAUD_DATA_DIR/index.db" >&2
@@ -18,6 +20,6 @@ test -r "$MMAUD_DATA_DIR/index.db" || {
 
 .venv/bin/python -u scripts/mmaud/train_audio.py \
     --config configs/mmaud/audio-online.json \
-    --epochs "${1:?pass the epoch count}" \
+    --epochs "$epochs" --model "$model" \
     --batch-size 32 --lr 0.0001 --seed 42 --device cuda --progress \
-    --run-dir "$HOME/mmaud-runs/av-dtec-online-$SLURM_JOB_ID"
+    --run-dir "$HOME/mmaud-runs/$model-online-$SLURM_JOB_ID"

@@ -1,4 +1,4 @@
-"""Create and analyze frozen short-clip assignments from local derived MMAUD data."""
+"""Create and analyze frozen clip assignments from local derived MMAUD data."""
 
 from __future__ import annotations
 
@@ -21,9 +21,13 @@ from thesis.mmaud.clipping import (
     NS_PER_S,
     RELATIVE_GT_TOPICS,
     RGB_LANE,
+    SPLITS,
     ClipConfig,
+    context_eligible,
+    plan_recording,
     sensor_availability,
 )
+from thesis.mmaud.clipping import check_invariants as check_section_invariants
 from thesis.mmaud.index import V1_SEQUENCES
 from thesis.mmaud.index_clips import FrozenClip
 from thesis.mmaud.indexes import cloud_timestamps
@@ -35,7 +39,16 @@ from thesis.mmaud.short_clips import (
 )
 from thesis.paths import MMAUD_DATA_DIR
 
+_V2_V3_SEQUENCES = ("m300s1", "m300s2", "m30s1", "m30s2", "m3e", "p4s1", "p4s2")
+RECORDING_GROUPS = {
+    "V1": V1_SEQUENCES,
+    "V2/V3": _V2_V3_SEQUENCES,
+    "ALL": V1_SEQUENCES + _V2_V3_SEQUENCES,
+}
+
 _STRATEGY = "mmaud-short-clips-v1"
+_SECTION_STRATEGY = "mmaud-section-clips-v1"
+_SECTIONED_SHORT_STRATEGY = "mmaud-sectioned-short-clips-v1"
 _SAFE_RECORDING_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _INTERVAL_CONVENTION = (
     "half-open [start_ns, end_ns), integer nanoseconds on the derived ts_ns indexes"
@@ -52,12 +65,12 @@ _CONFIG_FIELDS = (
 )
 
 
-def _validate_v1_recording_names(recordings: Iterable[str]) -> None:
-    unsupported = sorted(set(recordings) - set(V1_SEQUENCES))
+def _validate_supported_recording_names(recordings: Iterable[str]) -> None:
+    unsupported = sorted(set(recordings) - set(RECORDING_GROUPS["ALL"]))
     if unsupported:
         raise ValueError(
             f"unsupported recording(s): {', '.join(unsupported)}; "
-            f"expected one of {', '.join(V1_SEQUENCES)}"
+            f"expected one of {', '.join(RECORDING_GROUPS['ALL'])}"
         )
 
 
@@ -113,10 +126,123 @@ def _load_recording(
     return lanes, candidate_ts, candidate_xyz
 
 
+def _create_section_assignment(
+    config: ShortClipConfig,
+    recordings: tuple[str, ...],
+    data_root: Path,
+    split_sections: Mapping[str, int],
+    *,
+    subdivide_sections: bool = False,
+) -> dict:
+    if subdivide_sections and config.clip_ns < 1:
+        raise ValueError("clip_length_s is too small: clip_ns must be at least 1")
+    section_config = ClipConfig(
+        split_fractions=config.split_fractions,
+        split_sections=dict(split_sections),
+        min_gap_s=config.min_gap_s,
+        context_s=config.context_s,
+        long_recording_s=1e-9,
+        rgb_max_age_ms=config.rgb_max_age_ms,
+        audio_window_ms=config.audio_window_ms,
+        min_audio_channels=config.min_audio_channels,
+        audio_max_gap_s=config.audio_max_gap_s,
+        lidar_max_age_ms=config.lidar_max_age_ms,
+        min_lidar_sensors=config.min_lidar_sensors,
+        gt_gap_factor=config.gt_gap_factor,
+        gt_gap_min_s=config.gt_gap_min_s,
+    )
+    section_config.validate()
+    if config.clip_overrides:
+        raise ValueError("clip_overrides are not supported when split_sections is supplied")
+
+    clips = []
+    for recording in recordings:
+        lanes, _, _ = _load_recording(data_root, recording)
+        plan = plan_recording(recording, lanes, section_config)
+        problems = check_section_invariants(plan, section_config)
+        if problems:
+            raise ValueError(f"{recording}: section-clip invariant violations: {problems}")
+
+        recording_clips = []
+        retained_splits = set()
+        for section in plan.sections:
+            for fragment_index, (start, end) in enumerate(section.clips):
+                if any(start < gap_end and end > gap_start for gap_start, gap_end in plan.gaps):
+                    raise ValueError(f"{recording}: section fragment crosses a split gap")
+                fragment_bounds = [(start, end)]
+                if subdivide_sections:
+                    fragment_bounds = []
+                    subclip_start = start
+                    while subclip_start < end:
+                        subclip_end = min(subclip_start + config.clip_ns, end)
+                        fragment_bounds.append((subclip_start, subclip_end))
+                        subclip_start = subclip_end
+                for subclip_index, (clip_start, clip_end) in enumerate(fragment_bounds):
+                    eligible = (
+                        context_eligible(
+                            plan.candidate_ts,
+                            clip_start,
+                            clip_end,
+                            section_config.effective_context_ns,
+                        )
+                        & plan.available
+                    )
+                    n_eligible = int(eligible.sum())
+                    if not n_eligible:
+                        if subdivide_sections:
+                            continue
+                        raise ValueError(
+                            f"{recording}: planned section fragment has no eligible moments"
+                        )
+                    clip_id = f"{recording}:s{section.index:02d}c{fragment_index:02d}"
+                    if subdivide_sections:
+                        clip_id += f"p{subclip_index:02d}"
+                    item = {
+                        "recording": recording,
+                        "clip_id": clip_id,
+                        "split": section.split,
+                        "nominal_start_ns": section.nominal[0],
+                        "nominal_end_ns": section.nominal[1],
+                        "start_ns": clip_start,
+                        "end_ns": clip_end,
+                        "n_eligible": n_eligible,
+                    }
+                    FrozenClip(**item).validate()
+                    recording_clips.append(item)
+                    retained_splits.add(section.split)
+
+        if not recording_clips:
+            raise ValueError(f"{recording}: section planning retained zero clips after trimming")
+        missing = sorted(set(SPLITS) - retained_splits)
+        if missing:
+            raise ValueError(
+                f"{recording}: section planning retained no clips for requested split(s): "
+                f"{', '.join(missing)}"
+            )
+        clips.extend(recording_clips)
+
+    settings = asdict(section_config)
+    if subdivide_sections:
+        settings["clip_length_s"] = config.clip_length_s
+    manifest = {
+        "schema_version": 1,
+        "strategy": _SECTIONED_SHORT_STRATEGY if subdivide_sections else _SECTION_STRATEGY,
+        "interval_convention": _INTERVAL_CONVENTION,
+        "config": settings,
+        "clips": clips,
+    }
+    if subdivide_sections:
+        _read_assignment(manifest)
+    return manifest
+
+
 def create_assignment(
     config: ShortClipConfig,
     recordings: Iterable[str],
     data_root: Path = MMAUD_DATA_DIR,
+    *,
+    split_sections: Mapping[str, int] | None = None,
+    subdivide_sections: bool = False,
 ) -> dict:
     """Plan selected recordings in memory and return a frozen manifest V1 dictionary."""
     config.validate()
@@ -125,7 +251,17 @@ def create_assignment(
         raise ValueError("recordings must contain at least one nonempty name")
     if len(set(names)) != len(names):
         raise ValueError("recordings must be distinct")
-    _validate_v1_recording_names(names)
+    _validate_supported_recording_names(names)
+    if subdivide_sections and split_sections is None:
+        raise ValueError("subdivide_sections requires non-None split_sections")
+    if split_sections is not None:
+        return _create_section_assignment(
+            config,
+            names,
+            Path(data_root),
+            split_sections,
+            subdivide_sections=subdivide_sections,
+        )
     overrides = dict(config.clip_overrides)
 
     drafts = {}
@@ -199,13 +335,33 @@ def _read_assignment(manifest: dict) -> tuple[ClipConfig, list[tuple[FrozenClip,
             if isinstance(item, Mapping) and isinstance(item.get("recording"), str)
         ]
         _validate_safe_recording_names(recordings)
-        short_settings = {
-            config_field.name: settings[config_field.name]
-            for config_field in fields(ShortClipConfig)
-            if config_field.name in settings
-        }
-        ShortClipConfig(**short_settings).validate()
-        config = ClipConfig(**{name: settings[name] for name in _CONFIG_FIELDS})
+        strategy = manifest.get("strategy")
+        if strategy in (_SECTION_STRATEGY, _SECTIONED_SHORT_STRATEGY):
+            if settings.get("clip_overrides"):
+                raise ValueError("clip_overrides are not supported by section-clip manifests")
+            if strategy == _SECTIONED_SHORT_STRATEGY:
+                if "clip_length_s" not in settings:
+                    raise ValueError("sectioned short-clip manifests require clip_length_s")
+                short_settings = {
+                    config_field.name: settings[config_field.name]
+                    for config_field in fields(ShortClipConfig)
+                    if config_field.name in settings
+                }
+                ShortClipConfig(**short_settings).validate()
+            config = ClipConfig(
+                **{
+                    config_field.name: settings[config_field.name]
+                    for config_field in fields(ClipConfig)
+                }
+            )
+        else:
+            short_settings = {
+                config_field.name: settings[config_field.name]
+                for config_field in fields(ShortClipConfig)
+                if config_field.name in settings
+            }
+            ShortClipConfig(**short_settings).validate()
+            config = ClipConfig(**{name: settings[name] for name in _CONFIG_FIELDS})
         config.validate()
         clips = []
         seen = set()

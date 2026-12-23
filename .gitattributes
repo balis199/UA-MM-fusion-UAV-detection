@@ -3,3 +3,4 @@
 # Notebooks are written LF by jupyter/marimo, so they stay LF in the working tree.
 * text=auto eol=crlf
 *.ipynb text eol=lf
+*.sbatch text eol=lf

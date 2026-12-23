@@ -5,7 +5,16 @@ reviewed one or a previously created local JSON) and re-analyze it without
 replanning: its saved train/val/test assignments are kept as-is, for all the
 recordings it contains.
 
-Creation is restricted to the V1 sequences for SQLite-builder compatibility.
+Creation offers recording groups V1, V2/V3, ALL, or a Custom multiselect of
+individual recordings. Notebook authoring plans any group; the SQLite trainer
+index remains V1-only.
+Three planning strategies exist on the Create form: **Short clips** (the default
+short-clip planner, where clip length and JSON clip overrides apply),
+**Sections** (fixed per-split section counts that apply to every recording size,
+with no forced 1/1/1 fallback for short recordings), and **Sectioned short
+clips** (sections are planned per split first, then each section is cut into
+fixed-length short clips that inherit the section's split and never cross a
+section boundary; section counts and clip length both apply).
 Uses `thesis.mmaud.clip_authoring.create_assignment` / `analyze_assignment`.
 Nothing is written to disk and no database is built here; freezing an index is
 a separate explicit step. All interactive controls and the analysis live in the
@@ -31,20 +40,27 @@ def _():
     from thesis.paths import MMAUD_DATA_DIR, REPO_ROOT
 
     try:
-        from thesis.mmaud.clip_authoring import analyze_assignment, create_assignment
+        from thesis.mmaud.clip_authoring import (
+            RECORDING_GROUPS,
+            analyze_assignment,
+            create_assignment,
+        )
 
         CLIP_AUTHORING_ERROR = ""
     except ImportError as exc:
+        RECORDING_GROUPS = {}
         analyze_assignment = create_assignment = None
         CLIP_AUTHORING_ERROR = f"thesis.mmaud.clip_authoring is not importable: {exc}"
-    from thesis.mmaud.clipping import NS_PER_S, SPLITS
+    from thesis.mmaud.clipping import DISTRIBUTED_SECTIONS, NS_PER_S, SPLITS
     from thesis.mmaud.index import V1_SEQUENCES
     from thesis.mmaud.short_clips import ShortClipConfig
 
     return (
         CLIP_AUTHORING_ERROR,
+        DISTRIBUTED_SECTIONS,
         MMAUD_DATA_DIR,
         NS_PER_S,
+        RECORDING_GROUPS,
         REPO_ROOT,
         SPLITS,
         ShortClipConfig,
@@ -156,6 +172,8 @@ def _(
     BUILTIN_PATH,
     CLIP_AUTHORING_ERROR,
     MMAUD_DATA_DIR,
+    RECORDING_GROUPS,
+    SPLITS,
     STATE_CACHE,
     analyze_assignment,
     config_from_form,
@@ -179,11 +197,43 @@ def _(
             try:
                 if mode_value == "create":
                     config = config_from_form(create_values)
-                    recordings = list(create_values.get("recordings") or [])
-                    if not recordings:
-                        raise ValueError("select at least one recording")
-                    manifest = create_assignment(config, recordings, data_root=data_root)
-                    kind, source = "draft", f"form settings, {len(recordings)} recording(s)"
+                    group = str(create_values.get("group") or "")
+                    if group in RECORDING_GROUPS:
+                        # preset groups plan all their recordings; the multiselect is Custom-only
+                        recordings = list(RECORDING_GROUPS[group])
+                    else:
+                        # Custom group, or legacy payloads submitted before the group key existed
+                        recordings = list(create_values.get("recordings") or [])
+                        if not recordings:
+                            raise ValueError("select at least one recording")
+                    # split_sections is passed only in the two section modes, so the
+                    # default call stays backward compatible with the short-clip planner
+                    strategy = create_values.get("strategy")
+                    split_sections = None
+                    if strategy in ("sections", "sectioned_short_clips"):
+                        split_sections = {
+                            split: int(create_values[f"{split}_sections"]) for split in SPLITS
+                        }
+                    if strategy == "sections":
+                        manifest = create_assignment(
+                            config, recordings, data_root=data_root, split_sections=split_sections
+                        )
+                        kind, source = "draft", f"sections plan, {len(recordings)} recording(s)"
+                    elif strategy == "sectioned_short_clips":
+                        manifest = create_assignment(
+                            config,
+                            recordings,
+                            data_root=data_root,
+                            split_sections=split_sections,
+                            subdivide_sections=True,
+                        )
+                        kind, source = (
+                            "draft",
+                            f"sectioned short-clip plan, {len(recordings)} recording(s)",
+                        )
+                    else:
+                        manifest = create_assignment(config, recordings, data_root=data_root)
+                        kind, source = "draft", f"form settings, {len(recordings)} recording(s)"
                 else:
                     choice = open_values.get("source")
                     if choice == "builtin":
@@ -223,7 +273,7 @@ def _(
 
 
 @app.cell
-def _(V1_SEQUENCES, mo):
+def _(DISTRIBUTED_SECTIONS, RECORDING_GROUPS, V1_SEQUENCES, mo):
     mode = mo.ui.radio(
         options={"Create new clips": "create", "Open existing assignment": "open"},
         value="Create new clips",
@@ -235,11 +285,19 @@ def _(V1_SEQUENCES, mo):
             r"""
             **New assignment settings** (V1 defaults pre-filled)
 
-            Recordings: {recordings}
+            Planning strategy: {strategy}
+
+            Section counts per split, applied to every recording size (Sections and Sectioned short clips only; no forced 1/1/1 fallback for short recordings): train {train_sections} / val {val_sections} / test {test_sections}
+
+            Sectioned short clips plans the sections per split first, then cuts each section into fixed-length short clips that inherit the section's split label and never cross a section boundary.
+
+            Recording group: {group} (notebook authoring plans any group; the SQLite trainer index stays V1-only)
+
+            Recordings (used only when the group is Custom; presets plan the whole group): {recordings}
 
             Split fractions (%): train {train_pct} / val {val_pct} / test {test_pct}
 
-            Clip length (s): {clip_length_s} - min unlike-split gap (s): {min_gap_s} - context lookback (s): {context_s}
+            Clip length (s) applies to both short modes; JSON clip overrides apply to plain Short clips only: {clip_length_s} - min unlike-split gap (s): {min_gap_s} - context lookback (s): {context_s}
 
             RGB max age (ms): {rgb_max_age_ms} - audio window (ms): {audio_window_ms} - min audio channels: {min_audio_channels} - audio max packet gap (s): {audio_max_gap_s} {audio_gap_off}
 
@@ -247,11 +305,32 @@ def _(V1_SEQUENCES, mo):
 
             Hard GT outage: step factor {gt_gap_factor} - floor (s) {gt_gap_min_s}
 
-            Clip overrides (JSON, `clip_id` -> `"train"`/`"val"`/`"test"`/`"drop"`): {overrides_json}
+            Clip overrides (JSON, plain Short clips only, `clip_id` -> `"train"`/`"val"`/`"test"`/`"drop"`): {overrides_json}
             """
         )
         .batch(
-            recordings=mo.ui.multiselect(options=list(V1_SEQUENCES), value=list(V1_SEQUENCES)),
+            strategy=mo.ui.radio(
+                options={
+                    "Short clips": "short_clips",
+                    "Sections": "sections",
+                    "Sectioned short clips": "sectioned_short_clips",
+                },
+                value="Short clips",
+                inline=True,
+            ),
+            group=mo.ui.radio(
+                options=["V1", "V2/V3", "ALL", "Custom"],
+                value="V1",
+                inline=True,
+            ),
+            train_sections=mo.ui.number(1, 12, value=DISTRIBUTED_SECTIONS["train"], step=1),
+            val_sections=mo.ui.number(1, 12, value=DISTRIBUTED_SECTIONS["val"], step=1),
+            test_sections=mo.ui.number(1, 12, value=DISTRIBUTED_SECTIONS["test"], step=1),
+            recordings=mo.ui.multiselect(
+                options=list(RECORDING_GROUPS["ALL"]),
+                value=list(V1_SEQUENCES),
+                label="Custom-group recordings",
+            ),
             train_pct=mo.ui.number(1, 98, value=70, step=1),
             val_pct=mo.ui.number(1, 98, value=15, step=1),
             test_pct=mo.ui.number(1, 98, value=15, step=1),
@@ -390,20 +469,27 @@ def _(NS_PER_S, SPLITS, STATE, np, pd):
 
 @app.cell
 def _(STATE, mo):
-    options = sorted({row["recording"] for row in STATE["rows"]}) or ["(no clips loaded)"]
+    track_recordings = sorted({row["recording"] for row in STATE["rows"]})
     recording_select = mo.ui.dropdown(
-        options=options, value=options[0], label="Recording (3D relative Leica tracks)"
+        options=["All recordings", *(track_recordings or ["(no clips loaded)"])],
+        value=track_recordings[0] if track_recordings else "All recordings",
+        label="Recording (3D relative Leica tracks)",
     )
     return (recording_select,)
 
 
 @app.cell
 def _(SPLIT_COLORS, STATE, go, mo, np, recording_select):
-    selected_rows = [row for row in STATE["rows"] if row["recording"] == recording_select.value]
+    pooled = recording_select.value == "All recordings"
+    selected_rows = (
+        STATE["rows"]
+        if pooled
+        else [row for row in STATE["rows"] if row["recording"] == recording_select.value]
+    )
     if selected_rows:
         track_figure = go.Figure()
         seen_splits = set()
-        for row in sorted(selected_rows, key=lambda item: item["start_ns"]):
+        for row in sorted(selected_rows, key=lambda item: (item["recording"], item["start_ns"])):
             xyz = np.asarray(row["xyz_m"], dtype=float)
             if len(xyz) == 0 or row["split"] not in SPLIT_COLORS:
                 continue
@@ -422,15 +508,20 @@ def _(SPLIT_COLORS, STATE, go, mo, np, recording_select):
                     showlegend=row["split"] not in seen_splits,
                     customdata=elapsed,
                     hovertemplate=(
-                        f"clip {row['clip_id']} ({row['split']})<br>"
+                        f"{row['recording']} / {row['clip_id']} ({row['split']})<br>"
                         "t=%{customdata:.1f} s into clip"
                         "<br>x=%{x:.2f} y=%{y:.2f} z=%{z:.2f}<extra></extra>"
                     ),
                 )
             )
             seen_splits.add(row["split"])
+        scope = (
+            f"all recordings ({len({row['recording'] for row in selected_rows})})"
+            if pooled
+            else recording_select.value
+        )
         track_figure.update_layout(
-            title=f"{recording_select.value}: relative Leica tracks inside clips, colored by split",
+            title=f"{scope}: relative Leica tracks inside clips, colored by split",
             scene={
                 "aspectmode": "data",
                 "xaxis_title": "x (m)",
@@ -539,7 +630,18 @@ def _(
                             diag_by_recording_df,
                         ]
                     ),
-                    "3D tracks": mo.vstack([recording_select, track_figure]),
+                    "3D tracks": mo.vstack(
+                        [
+                            recording_select,
+                            mo.md(
+                                "Tracks use each recording's relative Leica coordinates as "
+                                "saved, with no cross-recording frame registration, so the "
+                                "All-recordings overlay shows spread in recorded "
+                                "coordinates, not one verified common world frame."
+                            ),
+                            track_figure,
+                        ]
+                    ),
                 }
             ),
             download

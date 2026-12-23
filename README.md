@@ -330,10 +330,20 @@ since each clip's first anchor. The preview uses the saved window and split sett
 uv run marimo run notebooks/mmaud/clip_authoring.py
 ```
 
-Create a draft from local derived V1 recordings, or open the built-in reviewed
-assignment or a previously exported JSON file. The notebook shows split coverage, track
-statistics, and 3D Leica tracks by recording. Downloading a draft does not change
-the current training split or rebuild its SQLite index.
+Create a draft from local derived recordings using **V1**, **V2/V3**, **ALL**,
+or a custom recording selection. You can also open the built-in reviewed
+assignment or a previously exported JSON file. The notebook shows split coverage,
+track statistics, and 3D Leica tracks by recording. Downloading a draft does not
+change the current training split or rebuild its SQLite index. The index builder
+still indexes V1 only.
+
+Short clips are the default. Choose **Sections** to set the number of train,
+validation, and test sections per recording. These counts apply even to short
+recordings; choose `1/1/1` explicitly if you want that layout.
+Choose **Sectioned short clips** to apply those counts first, then cut each kept
+section into clips up to the configured length. Each clip inherits its section's
+split. The **All recordings** 3D view overlays the saved relative Leica
+coordinates without registering them to a common frame.
 
 ### Data access: disk vs on-the-fly Hugging Face
 
