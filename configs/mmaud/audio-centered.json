@@ -1,0 +1,8 @@
+{
+  "model": "av-dtec",
+  "epochs": 10,
+  "dataset": {
+    "window_mode": "centered",
+    "matched_windows": true
+  }
+}

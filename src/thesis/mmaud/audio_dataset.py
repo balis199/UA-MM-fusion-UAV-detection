@@ -2,10 +2,15 @@
 
 Exactly matching packet spans, common frame endpoints, and the 50 ms packet-gap
 and packet-age limits are provisional V1 bag-availability checks, not capture
-synchronization claims. Use the left WAV channel: the derived audio notebook
-verifies duplicate stereo channels for V1.
+synchronization claims. Online windows are causal. Centered windows are offline
+and noncausal: their midpoint is the same bag-time endpoint proxy, so
+``packet_age_ns`` describes midpoint lag rather than capture synchronization.
+Use the left WAV channel: the derived audio notebook verifies duplicate stereo
+channels for V1.
 """
 
+import hashlib
+import json
 import sqlite3
 import wave
 from contextlib import closing
@@ -41,6 +46,7 @@ class _Packet:
 class _PacketIndex:
     by_end: dict[int, _Packet]
     min_offset: int
+    by_start: dict[int, list[_Packet]]
 
 
 @dataclass(frozen=True)
@@ -75,6 +81,7 @@ def _read_packet_index(folder: Path, topic: str, rows: list[tuple]) -> _PacketIn
     ]
     lengths = {}
     by_end = {}
+    by_start = {}
     for packet in packets:
         if packet.path not in lengths:
             with wave.open(str(packet.path), "rb") as wav:
@@ -95,8 +102,9 @@ def _read_packet_index(folder: Path, topic: str, rows: list[tuple]) -> _PacketIn
                 f"{folder.name} {topic}: ambiguous duplicate span key at frame {frame_end}"
             )
         by_end[frame_end] = packet
+        by_start.setdefault(packet.offset, []).append(packet)
     min_offset = min((packet.offset for packet in packets), default=0)
-    return _PacketIndex(by_end, min_offset)
+    return _PacketIndex(by_end, min_offset, by_start)
 
 
 def _attached_endpoints(
@@ -152,8 +160,11 @@ def _find_window(
     gt_ns: int,
     clip_start_ns: int,
     clip_end_ns: int,
+    *,
+    centered: bool = False,
 ) -> tuple[_Window, int] | str:
-    start = endpoint.offset + endpoint.count - WINDOW_FRAMES
+    midpoint = endpoint.offset + endpoint.count
+    start = midpoint - (WINDOW_FRAMES // 2 if centered else WINDOW_FRAMES)
     if start < 0:
         return "short"
 
@@ -168,7 +179,15 @@ def _find_window(
         used.append(previous)
         current = previous
 
-    if any(packet.stamp_ns > gt_ns for packet in used):
+    if centered:
+        current = endpoint
+        while current.offset + current.count < start + WINDOW_FRAMES:
+            following = index.by_start.get(current.offset + current.count)
+            if not following or len(following) != 1 or following[0].path != endpoint.path:
+                return "discontinuous"
+            current = following[0]
+            used.append(current)
+    elif any(packet.stamp_ns > gt_ns for packet in used):
         return "future_packet"
     if not clip_start_ns <= gt_ns < clip_end_ns or any(
         not clip_start_ns <= packet.stamp_ns < clip_end_ns for packet in used
@@ -186,18 +205,59 @@ def _find_window(
     return _Window(endpoint.path, start), age_ns
 
 
-class MMAUDAudioDataset(Dataset):
-    """Read indexed WAV spans without retaining SQLite or WAV handles."""
+def _evaluate_windows(
+    mode: str,
+    indexes: tuple[_PacketIndex, ...],
+    endpoints: list[_Packet],
+    gt_ns: int,
+    clip_start_ns: int,
+    clip_end_ns: int,
+) -> tuple[list[_Window], list[int], str | None]:
+    if not endpoints:
+        return [], [], "missing_common"
+    windows = []
+    ages = []
+    for index, packet in zip(indexes, endpoints, strict=True):
+        result = _find_window(
+            index, packet, gt_ns, clip_start_ns, clip_end_ns, centered=mode == "centered"
+        )
+        if isinstance(result, str):
+            return [], [], result
+        window, age_ns = result
+        windows.append(window)
+        ages.append(age_ns)
+    return windows, ages, None
 
-    def __init__(self, split: str, *, data_root: Path | str = MMAUD_DATA_DIR) -> None:
+
+class MMAUDAudioDataset(Dataset):
+    """Read indexed WAV spans without retaining SQLite or WAV handles.
+
+    ``online`` retains the causal V1 window. ``centered`` reads an offline,
+    noncausal window around the same endpoint proxy; its midpoint lag is reported
+    in ``packet_age_ns``. ``matched_windows`` intersects both modes' valid anchors.
+    """
+
+    def __init__(
+        self,
+        split: str,
+        *,
+        data_root: Path | str = MMAUD_DATA_DIR,
+        index_path: Path | str | None = None,
+        window_mode: str = "online",
+        matched_windows: bool = False,
+    ) -> None:
         if split not in SPLITS:
             raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
+        if window_mode not in {"online", "centered"}:
+            raise ValueError("window_mode must be 'online' or 'centered'")
         self.split = split
         self.data_root = Path(data_root)
+        self.window_mode = window_mode
+        self.matched_windows = matched_windows
         self.rejections: dict[str, dict[str, int]] = {}
         self._samples: list[_Sample] = []
 
-        database = self.data_root / "index.db"
+        database = Path(index_path) if index_path is not None else self.data_root / "index.db"
         if not database.is_file():
             raise FileNotFoundError(database)
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
@@ -253,21 +313,37 @@ class MMAUDAudioDataset(Dataset):
                     ).fetchall()
                     packet_indexes[sequence, topic] = _read_packet_index(folder, topic, rows)
 
+        if window_mode == "online":
+            window_policy = (
+                f"last {WINDOW_FRAMES} contiguous frames ending at the "
+                f"{AUDIO_ATTACHMENT_POLICY} attachment with exactly matching spans and all "
+                "four bag timestamps at "
+                "or before gt_ns; contributing packets stay inside the clip; provisional "
+                f"{MAX_PACKET_GAP_NS // 1_000_000} ms gap and "
+                f"{MAX_PACKET_AGE_NS // 1_000_000} ms age limits for the V1 "
+                "bag-availability baseline; equal frame endpoints do not claim "
+                "capture synchronization"
+            )
+        else:
+            half_frames = WINDOW_FRAMES // 2
+            window_policy = (
+                f"offline/noncausal centered {WINDOW_FRAMES} frame window with {half_frames} "
+                "frames on each side of the existing latest shared complete packet frame "
+                "endpoint at or before gt_ns; the endpoint is a bag-time midpoint proxy, not "
+                "capture synchronization; packet_age_ns is gt_ns minus each endpoint bag "
+                "timestamp at that midpoint (midpoint lag); future WAV spans may be read; "
+                "frame and clip intervals are half-open, contributing packets stay in one WAV "
+                "path and the same clip without split or recording crossing; provisional "
+                f"{MAX_PACKET_GAP_NS // 1_000_000} ms gap and "
+                f"{MAX_PACKET_AGE_NS // 1_000_000} ms age limits apply"
+            )
         self.meta.update(
             {
                 "audio_window_frames": str(WINDOW_FRAMES),
                 "audio_max_packet_gap_ns": str(MAX_PACKET_GAP_NS),
                 "audio_max_packet_age_ns": str(MAX_PACKET_AGE_NS),
-                "audio_window_policy": (
-                    f"last {WINDOW_FRAMES} contiguous frames ending at the "
-                    f"{AUDIO_ATTACHMENT_POLICY} attachment with exactly matching spans and all "
-                    "four bag timestamps at "
-                    "or before gt_ns; contributing packets stay inside the clip; provisional "
-                    f"{MAX_PACKET_GAP_NS // 1_000_000} ms gap and "
-                    f"{MAX_PACKET_AGE_NS // 1_000_000} ms age limits for the V1 "
-                    "bag-availability baseline; equal frame endpoints do not claim "
-                    "capture synchronization"
-                ),
+                "audio_window_mode": window_mode,
+                "audio_window_policy": window_policy,
             }
         )
 
@@ -280,24 +356,18 @@ class MMAUDAudioDataset(Dataset):
                 sequence,
                 gt_ns,
             )
-            windows = []
-            ages = []
-            rejection = None
-            if not endpoints:
-                rejection = "missing_common"
-            else:
-                for index, packet in zip(indexes, endpoints, strict=True):
-                    result = _find_window(index, packet, gt_ns, clip_start_ns, clip_end_ns)
-                    if isinstance(result, str):
-                        rejection = result
-                        break
-                    window, age_ns = result
-                    windows.append(window)
-                    ages.append(age_ns)
+
+            modes = ("online", "centered") if matched_windows else (window_mode,)
+            results = {
+                mode: _evaluate_windows(mode, indexes, endpoints, gt_ns, clip_start_ns, clip_end_ns)
+                for mode in modes
+            }
+            rejection = next((results[mode][2] for mode in modes if results[mode][2]), None)
             if rejection is not None:
                 counts = self.rejections.setdefault(sequence, {})
                 counts[rejection] = counts.get(rejection, 0) + 1
                 continue
+            windows, ages, _ = results[window_mode]
             self._samples.append(
                 _Sample(
                     sequence,
@@ -309,8 +379,22 @@ class MMAUDAudioDataset(Dataset):
                 )
             )
 
+        anchor_json = json.dumps(
+            [[sample.sequence, sample.gt_ns, sample.clip_id] for sample in self._samples],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        self.meta["audio_anchor_sha256"] = hashlib.sha256(anchor_json.encode()).hexdigest()
+
     def __len__(self) -> int:
         return len(self._samples)
+
+    def sample_indices_by_clip(self) -> dict[str, list[int]]:
+        """Group sample indices by clip without reading PCM."""
+        clips: dict[str, list[int]] = {}
+        for index, sample in enumerate(self._samples):
+            clips.setdefault(sample.clip_id, []).append(index)
+        return clips
 
     def __getitem__(self, index: int) -> dict:
         sample = self._samples[index]

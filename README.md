@@ -266,6 +266,75 @@ microphone capture time. Rerun plays consecutive WAV samples without filling pac
 with silence. Use `scripts/mmaud/build_derived_recording.py` with `--sequence SEQ --overview`
 to inspect the derived files; `.rrd` files are not training inputs.
 
+### Train the audio specialists locally
+
+From the repo root, with the frozen MMAUD `index.db` and its derived WAVs under
+`MMAUD_DATA_DIR`, run:
+
+```shell
+uv run python scripts/mmaud/train_audio.py --model av-dtec --epochs 1
+uv run python scripts/mmaud/train_audio.py --model av-fdti --epochs 1
+```
+
+Both use the frozen train and validation clips, AdamW, and coordinate-wise L1
+loss. The test split is not loaded. CPU is the default; use `--device cuda`
+inside a GPU allocation or on a CUDA-enabled machine. Add `--progress` for
+training and validation batch bars; without it, only epoch summaries print.
+
+Use the same CLI settings to compare models. Each run gets a new directory under
+`experiments/mmaud/audio/` (or a new path supplied with `--run-dir`), with:
+
+- `config.json`: resolved settings and dataset provenance, including the clip
+  manifest hash.
+- `metrics.jsonl`: one record per epoch with train and validation coordinate MAE,
+  mean 3D error, and per-axis MAE and signed bias (`prediction - target`), all in meters.
+- `best.pt`: model weights from the epoch with the lowest validation mean 3D error.
+
+For a matched online versus centered comparison, use the two included configs.
+They run AV-DTEC for 10 epochs and differ only in `window_mode`:
+
+```shell
+uv run python scripts/mmaud/train_audio.py --config configs/mmaud/audio-online.json --progress
+uv run python scripts/mmaud/train_audio.py --config configs/mmaud/audio-centered.json --progress
+```
+
+You can also pass a preset's filename alone if no local file has that name.
+
+Online windows use the previous 48,000 frames. Centered windows use 24,000
+frames on each side of the shared packet endpoint at or before the Leica label.
+This is a bag-time approximation and uses future audio, so it is offline only.
+With `matched_windows` enabled, both modes use only anchors valid in both
+modes, with no audio crossing a clip boundary. The per-split anchor hashes in
+`config.json` should match between runs.
+
+The optional dataset keys `data_root`, `index_path`, and `clip_manifest` select
+the derived data, SQLite index, and frozen split file. Relative paths in JSON
+are relative to that file. Set `build_if_missing` to `true` to build a missing
+index from existing derived V1 files and the selected manifest (or the default
+V1 manifest). Existing indexes are never overwritten, and data is not downloaded
+or extracted by the trainer.
+
+To browse saved runs and plot their metrics by epoch:
+
+```shell
+uv run marimo run notebooks/mmaud/audio_experiments.py
+```
+
+Load the clip preview to compare `best.pt` predictions with Leica ground truth
+for one training and one validation clip side by side. Track colors show time
+since each clip's first anchor. The preview uses the saved window and split settings.
+
+### Author clip assignments
+
+```shell
+uv run marimo run notebooks/mmaud/clip_authoring.py
+```
+
+Create a draft from local derived V1 recordings, or open the built-in reviewed
+assignment or a previously exported JSON file. The notebook shows split coverage, track
+statistics, and 3D Leica tracks by recording. Downloading a draft does not change
+the current training split or rebuild its SQLite index.
+
 ### Data access: disk vs on-the-fly Hugging Face
 
 All MMAUD code reads files through `src/thesis/mmaud/data.py`, never by hand-rolling

@@ -1,0 +1,8 @@
+{
+  "model": "av-dtec",
+  "epochs": 10,
+  "dataset": {
+    "window_mode": "online",
+    "matched_windows": true
+  }
+}

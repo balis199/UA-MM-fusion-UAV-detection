@@ -337,6 +337,7 @@ def build_index(
     gt_topic: str = LEICA_TOPICS[0],
     rules: Mapping | None = None,
     clip_manifest: Path | None = None,
+    derived_root: Path | None = None,
     replace: bool = False,
 ) -> Path:
     """Build from local derived data. Non-audio rules override defaults in milliseconds.
@@ -344,6 +345,7 @@ def build_index(
     V1 audio rules cannot be overridden; their defaults remain clip context. With a frozen
     manifest, use ``clip_labels`` joined to ``clips`` to select split
     samples. The raw labels and attachments remain available for coverage diagnostics.
+    ``derived_root`` defaults to the current ``indexes.DERIVED_ROOT``.
     """
     sequences = tuple(sequences)
     if not sequences or len(set(sequences)) != len(sequences) or set(sequences) - set(V1_SEQUENCES):
@@ -358,6 +360,7 @@ def build_index(
         ):
             raise ValueError("custom rules for V1 audio topics are not supported")
     db_path = Path(db_path)
+    derived_root = Path(indexes.DERIVED_ROOT if derived_root is None else derived_root)
     if db_path.exists() and not replace:
         raise FileExistsError(f"index already exists: {db_path}")
 
@@ -373,7 +376,7 @@ def build_index(
             )
             total = 0
             for sequence in sequences:
-                folder = indexes.DERIVED_ROOT / sequence
+                folder = derived_root / sequence
                 try:
                     total += _index_sequence(conn, folder, gt_topic, rules_ns)
                 except (OSError, KeyError, TypeError, ValueError, wave.Error) as exc:
