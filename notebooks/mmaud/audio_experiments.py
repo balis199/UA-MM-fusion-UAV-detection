@@ -191,8 +191,28 @@ def _(go, load_run, make_subplots, mo, run_select):
 
 @app.cell
 def _():
+    from functools import lru_cache
+
+    @lru_cache(maxsize=8)
+    def load_dataset(split, *, data_root, index_path, window_mode, matched_windows, _index_version):
+        # Index construction is expensive; the mtime prevents stale reuse after rebuilds.
+        from thesis.mmaud.audio_dataset import MMAUDAudioDataset
+
+        return MMAUDAudioDataset(
+            split,
+            data_root=data_root,
+            index_path=index_path,
+            window_mode=window_mode,
+            matched_windows=matched_windows,
+        )
+
+    return (load_dataset,)
+
+
+@app.cell
+def _(load_dataset):
     def build_preview(run_dir, config, config_error):
-        """Load both splits' datasets and the run's best.pt weights on demand."""
+        """Get both splits' datasets and the run's best.pt weights on demand."""
         if config is None:
             return {"error": config_error or "run config is unreadable", "warnings": []}
         dataset_cfg = config.get("dataset") or {}
@@ -208,19 +228,26 @@ def _():
                 "error": "no best.pt in this run; train it first to enable the preview",
                 "warnings": [],
             }
+        from pathlib import Path
+
         import torch
 
-        from thesis.mmaud.audio_dataset import MMAUDAudioDataset
+        from thesis.mmaud.clip_paths import default_clip_index
+        from thesis.mmaud.manifest_identity import IDENTITY_KEY
         from thesis.mmaud.models.audio_factory import build_audio_model
 
         try:
+            index_path = dataset_cfg.get("index_path")
+            database = Path(index_path) if index_path is not None else default_clip_index(data_root)
+            index_stat = database.stat()
             splits = {
-                split: MMAUDAudioDataset(
+                split: load_dataset(
                     split,
                     data_root=data_root,
-                    index_path=dataset_cfg.get("index_path"),
+                    index_path=database,
                     window_mode=dataset_cfg.get("window_mode", "online"),
                     matched_windows=bool(dataset_cfg.get("matched_windows", False)),
+                    _index_version=(index_stat.st_mtime_ns, index_stat.st_size),
                 )
                 for split in ("train", "val")
             }
@@ -230,13 +257,18 @@ def _():
                 "warnings": [],
             }
         warnings = []
-        expected_manifest = config.get("clip_manifest_sha256")
         for split, dataset in splits.items():
             expected_anchor = dataset_cfg.get("anchor_sha256", {}).get(split)
             actual_anchor = dataset.meta.get("audio_anchor_sha256")
             if expected_anchor and actual_anchor and expected_anchor != actual_anchor:
                 warnings.append(f"{split} audio anchors differ from the run config")
-            actual_manifest = dataset.meta.get("clip_manifest_sha256")
+            identity_key = (
+                IDENTITY_KEY
+                if config.get(IDENTITY_KEY) and dataset.meta.get(IDENTITY_KEY)
+                else "clip_manifest_sha256"
+            )
+            expected_manifest = config.get(identity_key)
+            actual_manifest = dataset.meta.get(identity_key)
             if expected_manifest and actual_manifest and expected_manifest != actual_manifest:
                 warnings.append("clip manifest fingerprint differs from the run config")
         usable = {split: dataset for split, dataset in splits.items() if len(dataset) > 0}
@@ -262,7 +294,7 @@ def _():
             "splits": usable,
             "clips": {split: dataset.sample_indices_by_clip() for split, dataset in usable.items()},
             "model": model,
-            "transform": config.get("model"),
+            "transform": config.get("transform") or config.get("model"),
         }
 
     def predict_clip(preview, split, clip_id):
@@ -274,7 +306,7 @@ def _():
 
         loader = DataLoader(
             Subset(preview["splits"][split], preview["clips"][split][clip_id]),
-            batch_size=16,
+            batch_size=64,
             shuffle=False,
             collate_fn=audio_collate(preview["transform"]),
         )
@@ -324,7 +356,7 @@ def _(mo, preview):
 
 
 @app.cell
-def _(mo, predict_clip, preview, train_clip_select, val_clip_select):
+def _(go, mo, predict_clip, preview, train_clip_select, val_clip_select):
     clip_summary = None
     clip_figure = None
     _selected = [
@@ -342,8 +374,13 @@ def _(mo, predict_clip, preview, train_clip_select, val_clip_select):
     elif not _selected:
         clip_summary = mo.md("select a train and/or a validation clip above")
     else:
+        _prediction_cache = preview.setdefault("prediction_cache", {})
         try:
-            _predicted = {key: predict_clip(preview, *key) for key in _selected}
+            _predicted = {}
+            for _key in _selected:
+                if _key not in _prediction_cache:
+                    _prediction_cache[_key] = predict_clip(preview, *_key)
+                _predicted[_key] = _prediction_cache[_key]
         except Exception as _err:  # keep the rest of the dashboard alive
             clip_summary = mo.md(f"WARNING: clip preview failed: {type(_err).__name__}: {_err}")
         else:
@@ -364,8 +401,8 @@ def _(mo, predict_clip, preview, train_clip_select, val_clip_select):
             _titles = {"train": "Train", "val": "Validation"}
             _clip3d = go.Figure()
             _trace_styles = {
-                "ground truth": {"dash": "solid", "symbol": "circle"},
-                "prediction": {"dash": "dash", "symbol": "square"},
+                "ground truth": {"dash": "solid", "coloraxis": "coloraxis"},
+                "prediction": {"dash": "solid", "coloraxis": "coloraxis2"},
             }
             for _key, (_targets, _points_pred, _elapsed) in _predicted.items():
                 for _name, _points, _style in (
@@ -377,7 +414,7 @@ def _(mo, predict_clip, preview, train_clip_select, val_clip_select):
                             x=_points[:, 0],
                             y=_points[:, 1],
                             z=_points[:, 2],
-                            mode="lines+markers",
+                            mode="lines",
                             name=f"{_key[0]} {_name}",
                             legendgroup=f"{_key[0]} {_name}",
                             scene=_scene_of[_key[0]],
@@ -385,13 +422,7 @@ def _(mo, predict_clip, preview, train_clip_select, val_clip_select):
                                 "width": 6,
                                 "dash": _style["dash"],
                                 "color": _elapsed,
-                                "coloraxis": "coloraxis",
-                            },
-                            marker={
-                                "size": 3,
-                                "symbol": _style["symbol"],
-                                "color": _elapsed,
-                                "coloraxis": "coloraxis",
+                                "coloraxis": _style["coloraxis"],
                             },
                         )
                     )
@@ -400,9 +431,16 @@ def _(mo, predict_clip, preview, train_clip_select, val_clip_select):
                     "colorscale": "Viridis",
                     "cmin": float(_lo),
                     "cmax": float(_hi),
-                    "colorbar": {"title": {"text": "elapsed (s)"}},
+                    "colorbar": {"title": {"text": "GT elapsed (s)"}, "x": 1.02},
+                },
+                coloraxis2={
+                    "colorscale": "Plasma",
+                    "cmin": float(_lo),
+                    "cmax": float(_hi),
+                    "colorbar": {"title": {"text": "Prediction elapsed (s)"}, "x": 1.17},
                 },
                 height=620,
+                margin={"r": 180},
                 legend={"orientation": "h"},
                 annotations=[
                     {
@@ -441,7 +479,8 @@ def _(mo, predict_clip, preview, train_clip_select, val_clip_select):
             _lines.append(
                 "both traces share the dataset's world frame (m), no alignment is "
                 "applied; color is elapsed seconds since the clip's first ground-truth "
-                "timestamp, on one shared scale across panels and traces"
+                "timestamp, on one shared scale across panels. Ground truth uses Viridis "
+                "and predictions use Plasma"
             )
             clip_summary = mo.md("\n\n".join(_lines))
     return clip_figure, clip_summary

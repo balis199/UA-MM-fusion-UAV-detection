@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import re
+import wave
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, fields
+from dataclasses import asdict
 from itertools import pairwise
 from pathlib import Path
 from urllib.parse import quote
@@ -24,12 +24,26 @@ from thesis.mmaud.clipping import (
     SPLITS,
     ClipConfig,
     context_eligible,
+    gt_outages,
+    open_outage_interval,
     plan_recording,
     sensor_availability,
 )
 from thesis.mmaud.clipping import check_invariants as check_section_invariants
-from thesis.mmaud.index import V1_SEQUENCES
-from thesis.mmaud.index_clips import FrozenClip
+from thesis.mmaud.index import (
+    LEICA_TOPICS,
+    V1_SEQUENCES,
+    DerivedSequence,
+    _rules_ns,
+    read_derived_sequence,
+)
+from thesis.mmaud.index_clips import (
+    SECTION_STRATEGY,
+    SECTIONED_SHORT_STRATEGY,
+    FrozenClip,
+    validate_frozen_clip_eligibility,
+    validate_manifest_payload,
+)
 from thesis.mmaud.indexes import cloud_timestamps
 from thesis.mmaud.short_clips import (
     ShortClipConfig,
@@ -47,22 +61,12 @@ RECORDING_GROUPS = {
 }
 
 _STRATEGY = "mmaud-short-clips-v1"
-_SECTION_STRATEGY = "mmaud-section-clips-v1"
-_SECTIONED_SHORT_STRATEGY = "mmaud-sectioned-short-clips-v1"
-_SAFE_RECORDING_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_SECTION_STRATEGY = SECTION_STRATEGY
+_SECTIONED_SHORT_STRATEGY = SECTIONED_SHORT_STRATEGY
 _INTERVAL_CONVENTION = (
     "half-open [start_ns, end_ns), integer nanoseconds on the derived ts_ns indexes"
 )
-_CONFIG_FIELDS = (
-    "min_gap_s",
-    "context_s",
-    "rgb_max_age_ms",
-    "audio_window_ms",
-    "min_audio_channels",
-    "audio_max_gap_s",
-    "lidar_max_age_ms",
-    "min_lidar_sensors",
-)
+_AnalysisInputs = tuple[Mapping[str, np.ndarray], np.ndarray, np.ndarray, np.ndarray]
 
 
 def _validate_supported_recording_names(recordings: Iterable[str]) -> None:
@@ -71,15 +75,6 @@ def _validate_supported_recording_names(recordings: Iterable[str]) -> None:
         raise ValueError(
             f"unsupported recording(s): {', '.join(unsupported)}; "
             f"expected one of {', '.join(RECORDING_GROUPS['ALL'])}"
-        )
-
-
-def _validate_safe_recording_names(recordings: Iterable[str]) -> None:
-    invalid = sorted({name for name in recordings if not _SAFE_RECORDING_COMPONENT.fullmatch(name)})
-    if invalid:
-        raise ValueError(
-            f"unsupported recording(s): {', '.join(invalid)}; expected a safe single "
-            "component matching [A-Za-z0-9][A-Za-z0-9_-]*"
         )
 
 
@@ -321,70 +316,7 @@ def create_assignment(
 
 def _read_assignment(manifest: dict) -> tuple[ClipConfig, list[tuple[FrozenClip, dict]]]:
     try:
-        if not isinstance(manifest, Mapping) or type(manifest.get("schema_version")) is not int:
-            raise ValueError("expected a manifest dictionary with integer schema_version")
-        if manifest["schema_version"] != 1:
-            raise ValueError("expected schema_version 1")
-        settings = manifest["config"]
-        items = manifest["clips"]
-        if not isinstance(settings, Mapping) or not isinstance(items, list):
-            raise ValueError("config must be a mapping and clips must be a list")
-        recordings = [
-            item["recording"]
-            for item in items
-            if isinstance(item, Mapping) and isinstance(item.get("recording"), str)
-        ]
-        _validate_safe_recording_names(recordings)
-        strategy = manifest.get("strategy")
-        if strategy in (_SECTION_STRATEGY, _SECTIONED_SHORT_STRATEGY):
-            if settings.get("clip_overrides"):
-                raise ValueError("clip_overrides are not supported by section-clip manifests")
-            if strategy == _SECTIONED_SHORT_STRATEGY:
-                if "clip_length_s" not in settings:
-                    raise ValueError("sectioned short-clip manifests require clip_length_s")
-                short_settings = {
-                    config_field.name: settings[config_field.name]
-                    for config_field in fields(ShortClipConfig)
-                    if config_field.name in settings
-                }
-                ShortClipConfig(**short_settings).validate()
-            config = ClipConfig(
-                **{
-                    config_field.name: settings[config_field.name]
-                    for config_field in fields(ClipConfig)
-                }
-            )
-        else:
-            short_settings = {
-                config_field.name: settings[config_field.name]
-                for config_field in fields(ShortClipConfig)
-                if config_field.name in settings
-            }
-            ShortClipConfig(**short_settings).validate()
-            config = ClipConfig(**{name: settings[name] for name in _CONFIG_FIELDS})
-        config.validate()
-        clips = []
-        seen = set()
-        grouped = defaultdict(list)
-        for item in items:
-            if not isinstance(item, Mapping):
-                raise ValueError("each clip must be a mapping")
-            frozen = FrozenClip(**dict(item))
-            frozen.validate()
-            if frozen.clip_id in seen:
-                raise ValueError(f"duplicate clip ID {frozen.clip_id}")
-            seen.add(frozen.clip_id)
-            clips.append((frozen, dict(item)))
-            grouped[frozen.recording].append(frozen)
-        for recording, recording_clips in grouped.items():
-            ordered = sorted(recording_clips, key=lambda clip: clip.start_ns)
-            for left, right in pairwise(ordered):
-                min_gap = config.gap_ns if left.split != right.split else 0
-                if right.start_ns - left.end_ns < min_gap:
-                    raise ValueError(
-                        f"{recording}: overlap or insufficient split gap: "
-                        f"{left.clip_id}, {right.clip_id}"
-                    )
+        config, _, clips = validate_manifest_payload(manifest)
         return config, clips
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"invalid frozen clip manifest: {exc}") from exc
@@ -406,17 +338,69 @@ def _track_metrics(stamps: np.ndarray, xyz: np.ndarray) -> dict:
     }
 
 
-def analyze_assignment(manifest: dict, data_root: Path = MMAUD_DATA_DIR) -> list[dict]:
-    """Analyze frozen clips read-only, flagging eligibility drift without replanning."""
-    config, clips = _read_assignment(manifest)
+def _recording_timeline(
+    recording: str,
+    lanes: Mapping[str, np.ndarray],
+    candidate_ts: np.ndarray,
+    clips: list[FrozenClip],
+    config: ClipConfig,
+) -> dict:
+    rgb_ts = np.asarray(lanes.get(RGB_LANE, np.empty(0, np.int64)), dtype=np.int64)
+    if len(candidate_ts) == 0 or len(rgb_ts) == 0:
+        raise ValueError(f"{recording}: need both relative GT and RGB lanes for the base extent")
+    extent = (
+        max(int(candidate_ts[0]), int(rgb_ts[0])),
+        min(int(candidate_ts[-1]), int(rgb_ts[-1])),
+    )
+    if extent[0] >= extent[1]:
+        raise ValueError(f"{recording}: empty base extent {extent}")
+
+    extent_candidates = candidate_ts[(candidate_ts >= extent[0]) & (candidate_ts < extent[1])]
+    outages = []
+    for outage in gt_outages(extent_candidates, config.gt_gap_factor, config.gt_gap_min_s):
+        start, end = open_outage_interval(outage)
+        start, end = max(extent[0], start), min(extent[1], end)
+        if start < end:
+            outages.append((start, end))
+
+    ordered = sorted(clips, key=lambda clip: clip.start_ns)
+    split_gaps = [
+        (int(left.end_ns), int(right.start_ns))
+        for left, right in pairwise(ordered)
+        if left.split != right.split and right.start_ns > left.end_ns
+    ]
+    return {
+        "extent_ns": extent,
+        "outages_ns": outages,
+        "split_gaps_ns": split_gaps,
+    }
+
+
+def _inspect_clips(
+    config: ClipConfig,
+    clips: list[tuple[FrozenClip, dict]],
+    data_root: Path,
+    recordings: set[str] | None,
+    validated: Mapping[str, _AnalysisInputs] | None = None,
+) -> tuple[list[dict], dict[str, dict]]:
+    if recordings is not None:
+        clips = [item for item in clips if item[0].recording in recordings]
     by_recording = defaultdict(list)
     for index, (clip, _) in enumerate(clips):
         by_recording[clip.recording].append(index)
     rows = [None] * len(clips)
+    timelines = {}
 
     for recording, indexes in by_recording.items():
-        lanes, candidate_ts, candidate_xyz = _load_recording(Path(data_root), recording)
-        available = candidate_ts[sensor_availability(candidate_ts, lanes, config)["all"]]
+        if validated is None:
+            lanes, candidate_ts, candidate_xyz = _load_recording(data_root, recording)
+            available = candidate_ts[sensor_availability(candidate_ts, lanes, config)["all"]]
+        else:
+            lanes, candidate_ts, candidate_xyz, available = validated[recording]
+        recording_clips = [clips[index][0] for index in indexes]
+        timelines[recording] = _recording_timeline(
+            recording, lanes, candidate_ts, recording_clips, config
+        )
         for index in indexes:
             clip, original = clips[index]
             stamps = available[
@@ -428,4 +412,69 @@ def analyze_assignment(manifest: dict, data_root: Path = MMAUD_DATA_DIR) -> list
             row.update(_track_metrics(stamps, xyz))
             row["eligible_count_matches"] = len(stamps) == clip.n_eligible
             rows[index] = row
+    return rows, timelines
+
+
+def inspect_assignment(
+    manifest: dict, data_root: Path = MMAUD_DATA_DIR
+) -> tuple[list[dict], dict[str, dict]]:
+    """Analyze saved clips and build integer-ns timelines read-only, without replanning.
+
+    Split gaps are the actual positive unassigned intervals between consecutive
+    retained clips of unlike splits. They may include outages and trimmed fragments,
+    so they need not equal the original planned safety buffer.
+    """
+    config, clips = _read_assignment(manifest)
+    return _inspect_clips(config, clips, Path(data_root), None)
+
+
+def _availability_inputs(
+    derived: DerivedSequence,
+) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
+    labels = derived.labels[derived.gt_topic]
+    candidates = np.asarray(sorted(labels), dtype=np.int64)
+    candidate_xyz = np.asarray([labels[int(stamp)] for stamp in candidates], dtype=float)
+    lanes = {}
+    for lane in (RGB_LANE, *AUDIO_LANES, *LIDAR_LANES):
+        topic = lane.split(":", 1)[1]
+        lanes[lane] = np.asarray(
+            sorted({row[0] for row in derived.observations.get(topic, [])}),
+            dtype=np.int64,
+        )
+    return candidates, candidate_xyz, lanes
+
+
+def preview_assignment(
+    manifest: dict, data_root: Path = MMAUD_DATA_DIR
+) -> tuple[list[dict], dict[str, dict], list[str]]:
+    """Validate every V1 entry with builder reads, then render only that buildable subset."""
+    config, clips = _read_assignment(manifest)
+    recordings = {clip.recording for clip, _ in clips}
+    indexed = sorted(recordings.intersection(V1_SEQUENCES))
+    if not indexed:
+        raise ValueError(
+            "no V1 recordings with clips; the SQLite builder requires at least one of "
+            f"{', '.join(V1_SEQUENCES)}"
+        )
+    not_indexed = sorted(recordings.difference(V1_SEQUENCES))
+    rules = _rules_ns(None)
+    validated = {}
+    for recording in indexed:
+        folder = Path(data_root) / "derived" / recording
+        try:
+            derived = read_derived_sequence(folder, LEICA_TOPICS[0], rules)
+        except (OSError, KeyError, TypeError, ValueError, wave.Error) as exc:
+            raise ValueError(f"{folder}: {exc}") from exc
+        candidates, candidate_xyz, lanes = _availability_inputs(derived)
+        recording_clips = [clip for clip, _ in clips if clip.recording == recording]
+        available = validate_frozen_clip_eligibility(recording_clips, candidates, lanes, config)
+        validated[recording] = (lanes, candidates, candidate_xyz, available)
+
+    rows, timelines = _inspect_clips(config, clips, Path(data_root), set(indexed), validated)
+    return rows, timelines, not_indexed
+
+
+def analyze_assignment(manifest: dict, data_root: Path = MMAUD_DATA_DIR) -> list[dict]:
+    """Analyze frozen clips read-only, flagging eligibility drift without replanning."""
+    rows, _ = inspect_assignment(manifest, data_root)
     return rows

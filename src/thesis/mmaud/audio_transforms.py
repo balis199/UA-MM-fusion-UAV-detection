@@ -1,9 +1,9 @@
-"""CPU audio collation with fixed, comparable log-mel features.
+"""CPU audio collation with fixed-size mel features.
 
-Mel outputs use `[batch, mic, mel, time]`. Both presets keep the reference
-implementations' zero-padded STFT and antialiased bilinear resize. Both use the
-same one-second history for a fair comparison and a shared power reference of
-1.0 with a -100 dB floor to preserve relative mic levels above the floor.
+Mel outputs use `[batch, mic, mel, time]`. AV-DTEC v2 and AV-FDTI v2
+min-max scale mel power per mic before resizing. The original presets use
+a shared dB reference with a -100 dB floor to preserve relative mic levels
+above the floor.
 """
 
 from collections.abc import Callable
@@ -16,12 +16,18 @@ from torch.utils.data import default_collate
 AUDIO_TRANSFORMS = {
     "waveform": (4, 48_000),
     "av-dtec": (4, 224, 16),
+    "av-dtec-v2": (4, 224, 16),
     "av-fdti": (4, 64, 64),
+    "av-fdti-v2": (4, 64, 64),
 }
 
+_DTEC_MEL = (200, 0.0, 24_000.0, 1_024)
+_FDTI_MEL = (20, 1_000.0, 8_000.0, 512)
 _PRESETS = {
-    "av-dtec": (200, 0.0, 24_000.0, 1_024),
-    "av-fdti": (20, 1_000.0, 8_000.0, 512),
+    "av-dtec": _DTEC_MEL,
+    "av-dtec-v2": _DTEC_MEL,
+    "av-fdti": _FDTI_MEL,
+    "av-fdti-v2": _FDTI_MEL,
 }
 
 
@@ -57,8 +63,13 @@ class _MelCollate:
         )
         power = spectrum.abs().square()
         mel_power = torch.matmul(self.mel, power)
-        decibels = 10.0 * torch.log10(mel_power.clamp_min(1e-10))
-        images = decibels.reshape(batch_size * microphones, 1, *decibels.shape[-2:])
+        if self.transform in ("av-dtec-v2", "av-fdti-v2"):
+            minimum = mel_power.amin(dim=(-2, -1), keepdim=True)
+            span = mel_power.amax(dim=(-2, -1), keepdim=True) - minimum
+            features = (mel_power - minimum) / span.masked_fill(span == 0, 1)
+        else:
+            features = 10.0 * torch.log10(mel_power.clamp_min(1e-10))
+        images = features.reshape(batch_size * microphones, 1, *features.shape[-2:])
         output_size = AUDIO_TRANSFORMS[self.transform][-2:]
         resized = interpolate(
             images, size=output_size, mode="bilinear", align_corners=False, antialias=True

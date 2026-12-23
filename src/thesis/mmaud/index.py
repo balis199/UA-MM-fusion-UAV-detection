@@ -10,6 +10,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
@@ -67,6 +68,15 @@ SELECT a.*, o.ts_ns - a.gt_ns AS offset_ns
 FROM attachments AS a JOIN observations AS o USING (sequence, topic, observation_id);
 CREATE TABLE build_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+
+
+def add_observations_spans_index(conn: sqlite3.Connection) -> None:
+    """Make observation span reads covering without changing stored rows."""
+    conn.execute(
+        """CREATE INDEX IF NOT EXISTS observations_spans ON observations (
+           sequence, topic, observation_id, ts_ns, source_path, sample_offset, sample_count
+        )"""
+    )
 
 
 def observation_ids(
@@ -128,6 +138,7 @@ def _stamp(value: int) -> int:
 def _audio_rows(folder: Path) -> dict[str, list[tuple]]:
     rows = defaultdict(list)
     lengths = {}
+    frame_ends = defaultdict(set)
     for topic, stamp, path, offset, count in _rows(
         folder / "audio.parquet", "topic", "ts_ns", "wav", "sample_offset", "sample_count"
     ):
@@ -153,6 +164,12 @@ def _audio_rows(folder: Path) -> dict[str, list[tuple]]:
             raise ValueError(
                 f"{topic}: invalid WAV slice in {path} (offset={offset}, count={count})"
             )
+        frame_end = offset + count
+        if frame_end in frame_ends[topic]:
+            raise ValueError(
+                f"{folder.name} {topic}: ambiguous duplicate span key at frame {frame_end}"
+            )
+        frame_ends[topic].add(frame_end)
         rows[topic].append((_stamp(stamp), path, offset, count))
     return rows
 
@@ -244,12 +261,22 @@ def _pose_rows(path: Path) -> dict[int, tuple]:
     return poses
 
 
-def _index_sequence(
-    conn: sqlite3.Connection,
+@dataclass
+class DerivedSequence:
+    sequence: str
+    gt_topic: str
+    counts: Mapping[str, int]
+    kinds: dict[str, str]
+    labels: dict[str, dict[int, tuple]]
+    observations: dict[str, list[tuple]]
+
+
+def read_derived_sequence(
     folder: Path,
     gt_topic: str,
     rules: Mapping[str, tuple[str, int]],
-) -> int:
+) -> DerivedSequence:
+    """Read and validate builder inputs without writing SQL or building attachments."""
     sequence = folder.name
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     if manifest["sequence"] != sequence or any(
@@ -276,21 +303,11 @@ def _index_sequence(
         if kinds.get(topic) != "poses":
             continue
         path = folder / f"poses_{quote(topic.strip('/'), safe='')}.parquet"
-        poses = _pose_rows(path)
-        conn.execute(
-            "INSERT INTO topics VALUES (?, ?, 'label', ?, ?)",
-            (sequence, topic, counts.get(topic), len(poses)),
-        )
-        if topic == gt_topic:
-            labels = poses
-    if not labels:
+        labels[topic] = _pose_rows(path)
+    if not labels.get(gt_topic):
         raise ValueError(f"no finite Leica labels for {gt_topic}")
-    conn.executemany(
-        "INSERT INTO labels VALUES (?, ?, ?, ?, ?, ?)",
-        ((sequence, stamp, gt_topic, *xyz) for stamp, xyz in labels.items()),
-    )
 
-    observations = 0
+    observations = {}
     for topic, kind in kinds.items():
         if topic in LEICA_TOPICS:
             continue
@@ -307,10 +324,43 @@ def _index_sequence(
         else:
             raise ValueError(f"{topic}: missing or unsupported derived kind {kind!r}")
         rows.sort(key=lambda row: row[0])
+        observations[topic] = rows
+    return DerivedSequence(sequence, gt_topic, counts, kinds, labels, observations)
+
+
+def _index_sequence(
+    conn: sqlite3.Connection,
+    folder: Path,
+    gt_topic: str,
+    rules: Mapping[str, tuple[str, int]],
+) -> int:
+    derived = read_derived_sequence(folder, gt_topic, rules)
+    sequence = derived.sequence
+    labels = {}
+    for topic in LEICA_TOPICS:
+        if derived.kinds.get(topic) != "poses":
+            continue
+        poses = derived.labels[topic]
+        conn.execute(
+            "INSERT INTO topics VALUES (?, ?, 'label', ?, ?)",
+            (sequence, topic, derived.counts.get(topic), len(poses)),
+        )
+        if topic == gt_topic:
+            labels = poses
+    conn.executemany(
+        "INSERT INTO labels VALUES (?, ?, ?, ?, ?, ?)",
+        ((sequence, stamp, gt_topic, *xyz) for stamp, xyz in labels.items()),
+    )
+
+    observation_count = 0
+    for topic, kind in derived.kinds.items():
+        if topic in LEICA_TOPICS:
+            continue
+        rows = derived.observations[topic]
         stamps = [row[0] for row in rows]
         conn.execute(
             "INSERT INTO topics VALUES (?, ?, ?, ?, ?)",
-            (sequence, topic, kind, counts.get(topic), len(rows)),
+            (sequence, topic, kind, derived.counts.get(topic), len(rows)),
         )
         conn.executemany(
             "INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -326,8 +376,8 @@ def _index_sequence(
                     for index in observation_ids(stamp, stamps, mode, duration_ns)
                 ),
             )
-        observations += len(rows)
-    return observations
+        observation_count += len(rows)
+    return observation_count
 
 
 def build_index(
@@ -381,6 +431,7 @@ def build_index(
                     total += _index_sequence(conn, folder, gt_topic, rules_ns)
                 except (OSError, KeyError, TypeError, ValueError, wave.Error) as exc:
                     raise ValueError(f"{folder}: {exc}") from exc
+            add_observations_spans_index(conn)
             add_audio_attachments(conn)
             if clip_manifest is not None:
                 add_frozen_clips(conn, Path(clip_manifest), sequences, gt_topic, rules_ns)

@@ -12,14 +12,14 @@ Dataset roots can be redirected with an environment variable of the same name
 (e.g. MMAUD_DATA_DIR=D:\\MMAUD). MMAUD_DATA_DIR defaults to the external disk D:\\MMAUD when that directory
 exists, else the repo-local data/MMAUD (with a warning).
 
-Data access rule: read dataset files only via these constants + `join()`. For MMAUD,
+Use these constants and `join()` for local dataset paths. For raw MMAUD files,
 use the helpers in `src/thesis/mmaud/data.py` (`mmaud_path` / `mmaud_url` /
 `mmaud_files`), which do exactly this: read from MMAUD_DATA_DIR when the file is
 there, else fetch just that file on the fly from Hugging Face (Yuan-Shenghai/MMAUD)
 via huggingface_hub (hf_hub_download into the HF cache, or hf_hub_url for
 streaming); never download into the repo.
-Tests must cover both modes: a populated local MMAUD_DATA_DIR and the on-the-fly HF
-fallback (tiny fixtures or a mocked huggingface_hub).
+Derived data and SQLite indexes stay local. Tests of raw MMAUD access cover
+both populated local data and the mocked Hugging Face fallback.
 
 The sqlite index stores frame paths relative to the dataset root, with Windows
 separators if the index was built on Windows. `join()` accepts both separator

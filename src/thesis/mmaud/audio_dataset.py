@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 from torch.utils.data import Dataset
 
+from thesis.mmaud.clip_paths import default_clip_index
 from thesis.mmaud.clipping import SPLITS
 from thesis.mmaud.index import AUDIO_ATTACHMENT_POLICY, AUDIO_TOPICS
 from thesis.paths import MMAUD_DATA_DIR, join
@@ -30,7 +31,8 @@ WINDOW_FRAMES = SAMPLE_RATE
 MAX_PACKET_GAP_NS = 50_000_000
 MAX_PACKET_AGE_NS = 50_000_000
 _REBUILD_INSTRUCTIONS = (
-    "rebuild the index with `uv run python scripts/mmaud/sqlite_index.py --replace`"
+    "rebuild the matching index with `uv run python scripts/mmaud/sqlite_index.py --replace`; "
+    "pass `--db` and `--clip-manifest` for a custom index"
 )
 
 
@@ -76,9 +78,12 @@ def _validate_wav(wav: wave.Wave_read, path: Path) -> None:
 
 
 def _read_packet_index(folder: Path, topic: str, rows: list[tuple]) -> _PacketIndex:
-    packets = [
-        _Packet(stamp, join(folder, source), offset, count) for stamp, source, offset, count in rows
-    ]
+    packets = []
+    packet_paths = {}
+    for stamp, source, offset, count in rows:
+        if source not in packet_paths:
+            packet_paths[source] = join(folder, source)
+        packets.append(_Packet(stamp, packet_paths[source], offset, count))
     lengths = {}
     by_end = {}
     by_start = {}
@@ -257,7 +262,9 @@ class MMAUDAudioDataset(Dataset):
         self.rejections: dict[str, dict[str, int]] = {}
         self._samples: list[_Sample] = []
 
-        database = Path(index_path) if index_path is not None else self.data_root / "index.db"
+        database = (
+            Path(index_path) if index_path is not None else default_clip_index(self.data_root)
+        )
         if not database.is_file():
             raise FileNotFoundError(database)
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
@@ -305,10 +312,10 @@ class MMAUDAudioDataset(Dataset):
                 folder = self.data_root / "derived" / sequence
                 for topic in AUDIO_TOPICS:
                     rows = conn.execute(
+                        # Frame-span lookup does not depend on database row order.
                         """SELECT ts_ns, source_path, sample_offset, sample_count
                            FROM observations
-                           WHERE sequence = ? AND topic = ?
-                           ORDER BY ts_ns, observation_id""",
+                           WHERE sequence = ? AND topic = ?""",
                         (sequence, topic),
                     ).fetchall()
                     packet_indexes[sequence, topic] = _read_packet_index(folder, topic, rows)

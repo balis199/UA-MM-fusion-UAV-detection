@@ -1,16 +1,19 @@
 """Persist frozen short-clip assignments without running the split planner."""
 
-import hashlib
 import json
+import os
+import re
 import sqlite3
+import tempfile
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 
+from thesis.mmaud.clip_paths import CANONICAL_CLIP_MANIFEST, CLIP_ASSIGNMENTS_DIR
 from thesis.mmaud.clipping import (
     AUDIO_LANES,
     LIDAR_LANES,
@@ -20,6 +23,17 @@ from thesis.mmaud.clipping import (
     ClipConfig,
     sensor_availability,
 )
+from thesis.mmaud.manifest_identity import manifest_metadata
+from thesis.mmaud.short_clips import ShortClipConfig
+
+SECTION_STRATEGY = "mmaud-section-clips-v1"
+SECTIONED_SHORT_STRATEGY = "mmaud-sectioned-short-clips-v1"
+_SAFE_RECORDING_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+_RESERVED_MANIFEST_NAMES = {
+    CANONICAL_CLIP_MANIFEST.name.casefold(),
+    "short-clips-v1.json",
+}
 
 _SCHEMA = """
 CREATE TABLE clips (
@@ -86,38 +100,177 @@ class FrozenClip:
             raise ValueError(f"{self.clip_id}: invalid clip bounds or eligible count")
 
 
-def _read_manifest(path: Path) -> tuple[ClipConfig, dict[str, list[FrozenClip]], str]:
+def validate_manifest_payload(
+    payload: Mapping,
+) -> tuple[
+    ClipConfig,
+    dict[str, list[FrozenClip]],
+    list[tuple[FrozenClip, dict]],
+]:
+    """Validate the shared builder/authoring schema without reading derived assets."""
+    if not isinstance(payload, Mapping) or type(payload.get("schema_version")) is not int:
+        raise ValueError("expected a manifest dictionary with integer schema_version")
+    if payload["schema_version"] != 1:
+        raise ValueError("expected schema_version 1")
+    settings = payload["config"]
+    items = payload["clips"]
+    if not isinstance(settings, Mapping) or not isinstance(items, list):
+        raise ValueError("config must be a mapping and clips must be a list")
+    settings = dict(settings)
+    recordings = [
+        item["recording"]
+        for item in items
+        if isinstance(item, Mapping) and isinstance(item.get("recording"), str)
+    ]
+    invalid = sorted({name for name in recordings if not _SAFE_RECORDING_COMPONENT.fullmatch(name)})
+    if invalid:
+        raise ValueError(
+            f"unsupported recording(s): {', '.join(invalid)}; expected a safe single "
+            "component matching [A-Za-z0-9][A-Za-z0-9_-]*"
+        )
+
+    strategy = payload.get("strategy")
+    if strategy in (SECTION_STRATEGY, SECTIONED_SHORT_STRATEGY):
+        if settings.get("clip_overrides"):
+            raise ValueError("clip_overrides are not supported by section-clip manifests")
+        if strategy == SECTIONED_SHORT_STRATEGY:
+            if "clip_length_s" not in settings:
+                raise ValueError("sectioned short-clip manifests require clip_length_s")
+            short_settings = {
+                field.name: settings[field.name]
+                for field in fields(ShortClipConfig)
+                if field.name in settings
+            }
+            ShortClipConfig(**short_settings).validate()
+        config = ClipConfig(
+            **{
+                field.name: settings[field.name]
+                for field in fields(ClipConfig)
+                if field.name in settings
+            }
+        )
+    else:
+        short_settings = {
+            field.name: settings[field.name]
+            for field in fields(ShortClipConfig)
+            if field.name in settings
+        }
+        short_config = ShortClipConfig(**short_settings)
+        short_config.validate()
+        config = ClipConfig(
+            **{name: settings[name] for name in _CONFIG_FIELDS},
+            gt_gap_factor=short_config.gt_gap_factor,
+            gt_gap_min_s=short_config.gt_gap_min_s,
+        )
+    config.validate()
+
+    grouped = defaultdict(list)
+    clips = []
+    seen_ids = set()
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise ValueError("each clip must be a mapping")
+        frozen = FrozenClip(**dict(item))
+        frozen.validate()
+        if frozen.clip_id in seen_ids:
+            raise ValueError(f"duplicate clip ID {frozen.clip_id}")
+        seen_ids.add(frozen.clip_id)
+        clips.append((frozen, dict(item)))
+        grouped[frozen.recording].append(frozen)
+    for recording, recording_clips in grouped.items():
+        recording_clips.sort(key=lambda clip: clip.start_ns)
+        for left, right in pairwise(recording_clips):
+            min_gap = config.gap_ns if left.split != right.split else 0
+            if right.start_ns - left.end_ns < min_gap:
+                raise ValueError(
+                    f"{recording}: overlap or insufficient split gap: "
+                    f"{left.clip_id}, {right.clip_id}"
+                )
+    return config, dict(grouped), clips
+
+
+def _read_manifest(path: Path) -> tuple[ClipConfig, dict[str, list[FrozenClip]], dict[str, str]]:
     try:
         raw = path.read_bytes()
         payload = json.loads(raw)
-        if type(payload["schema_version"]) is not int or payload["schema_version"] != 1:
-            raise ValueError("expected schema_version 1")
-        settings = payload["config"]
-        config = ClipConfig(**{name: settings[name] for name in _CONFIG_FIELDS})
-        config.validate()
-        grouped = defaultdict(list)
-        seen_ids = set()
-        for item in payload["clips"]:
-            clip = FrozenClip(**item)
-            clip.validate()
-            if clip.clip_id in seen_ids:
-                raise ValueError(f"duplicate clip ID {clip.clip_id}")
-            seen_ids.add(clip.clip_id)
-            grouped[clip.recording].append(clip)
-        for clips in grouped.values():
-            clips.sort(key=lambda clip: clip.start_ns)
-            for left, right in pairwise(clips):
-                min_gap = config.gap_ns if left.split != right.split else 0
-                if right.start_ns - left.end_ns < min_gap:
-                    raise ValueError(
-                        f"overlap or insufficient split gap: {left.clip_id}, {right.clip_id}"
-                    )
-        return config, dict(grouped), hashlib.sha256(raw).hexdigest()
+        config, grouped, _ = validate_manifest_payload(payload)
+        return config, grouped, manifest_metadata(raw, payload)
     except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{path}: invalid frozen clip manifest: {exc}") from exc
 
 
-def _available_labels(conn: sqlite3.Connection, sequence: str, config: ClipConfig) -> np.ndarray:
+def available_assignment_name(name: str, *, directory: Path = CLIP_ASSIGNMENTS_DIR) -> str:
+    """Return a filename stem, adding -v1, -v2, ... when names already exist."""
+    stem = name.strip()
+    if stem.lower().endswith(".json"):
+        stem = stem[:-5]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", stem):
+        raise ValueError("use 1 to 80 letters, numbers, hyphens or underscores for the filename")
+    for version in range(10000):
+        suffix = "" if version == 0 else f"-v{version}"
+        candidate = f"{stem}{suffix}"
+        if len(candidate) > 80:
+            raise ValueError("filename is too long to add a version suffix")
+        if not (directory / f"{candidate}.json").exists():
+            return candidate
+    raise ValueError("could not find an unused filename")
+
+
+def save_clip_assignment(
+    name: str, manifest: dict, *, directory: Path = CLIP_ASSIGNMENTS_DIR
+) -> Path:
+    """Validate and publish a new assignment without replacing an existing one."""
+    stem = name.strip()
+    if stem.lower().endswith(".json"):
+        stem = stem[:-5]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", stem):
+        raise ValueError("use 1 to 80 letters, numbers, hyphens or underscores for the filename")
+    filename = f"{stem}.json"
+    if filename.casefold() in _RESERVED_MANIFEST_NAMES:
+        raise ValueError(f"{filename} is reserved for the reviewed assignment")
+
+    payload = json.dumps(manifest, indent=2, allow_nan=False) + "\n"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / filename
+    descriptor, temporary_name = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    staged = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(payload)
+        if not _read_manifest(staged)[1]:
+            raise ValueError("cannot save an assignment without clips")
+        if target.exists():
+            raise FileExistsError(target)
+        # Link publishes a complete file and fails rather than replacing a race winner.
+        os.link(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
+    return target
+
+
+def validate_frozen_clip_eligibility(
+    clips: Sequence[FrozenClip],
+    candidates: np.ndarray,
+    lanes: Mapping[str, np.ndarray],
+    config: ClipConfig,
+) -> np.ndarray:
+    """Return builder-available labels or raise the expected/actual clip drift error."""
+    available = candidates[sensor_availability(candidates, lanes, config)["all"]]
+    for clip in clips:
+        reviewed = available[
+            (available >= clip.start_ns + config.effective_context_ns) & (available < clip.end_ns)
+        ]
+        if len(reviewed) != clip.n_eligible:
+            raise ValueError(
+                f"{clip.clip_id}: expected {clip.n_eligible} eligible labels from frozen "
+                f"manifest, found {len(reviewed)}; check the derived inputs"
+            )
+    return available
+
+
+def _label_lanes(
+    conn: sqlite3.Connection, sequence: str
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     candidates = np.array(
         [
             stamp
@@ -141,7 +294,7 @@ def _available_labels(conn: sqlite3.Connection, sequence: str, config: ClipConfi
             ],
             dtype=np.int64,
         )
-    return candidates[sensor_availability(candidates, lanes, config)["all"]]
+    return candidates, lanes
 
 
 def add_frozen_clips(
@@ -154,7 +307,7 @@ def add_frozen_clips(
     """Store reviewed cuts and only link labels whose context fits inside their clip."""
     if gt_topic not in RELATIVE_GT_TOPICS:
         raise ValueError("the frozen clip manifest requires relative Leica labels")
-    config, grouped, digest = _read_manifest(path)
+    config, grouped, metadata = _read_manifest(path)
     if missing := set(sequences) - grouped.keys():
         raise ValueError(f"{path}: no frozen clips for {', '.join(sorted(missing))}")
     lookback = max(
@@ -168,20 +321,16 @@ def add_frozen_clips(
     conn.executescript(_SCHEMA)
     conn.executemany(
         "INSERT INTO build_meta (key, value) VALUES (?, ?)",
-        [("clip_manifest", path.name), ("clip_manifest_sha256", digest)],
+        [("clip_manifest", path.name), *metadata.items()],
     )
     for sequence in sequences:
-        available = _available_labels(conn, sequence, config)
+        candidates, lanes = _label_lanes(conn, sequence)
+        available = validate_frozen_clip_eligibility(grouped[sequence], candidates, lanes, config)
         for clip in grouped[sequence]:
             reviewed = available[
                 (available >= clip.start_ns + config.effective_context_ns)
                 & (available < clip.end_ns)
             ]
-            if len(reviewed) != clip.n_eligible:
-                raise ValueError(
-                    f"{clip.clip_id}: expected {clip.n_eligible} eligible labels from frozen "
-                    f"manifest, found {len(reviewed)}; check the derived inputs"
-                )
             conn.execute(
                 "INSERT INTO clips VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (

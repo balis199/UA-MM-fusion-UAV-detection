@@ -2,6 +2,7 @@
   "model": "av-dtec",
   "epochs": 10,
   "dataset": {
+    "clip_manifest": "clip_assignments/mmaud-sectioned-short-clips-v1.json",
     "window_mode": "online",
     "matched_windows": true
   }

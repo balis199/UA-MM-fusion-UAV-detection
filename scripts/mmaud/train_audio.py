@@ -16,7 +16,13 @@ from tqdm import tqdm
 from thesis.mmaud.audio_dataset import MMAUDAudioDataset
 from thesis.mmaud.audio_experiment_config import prepare_audio_index, read_audio_config
 from thesis.mmaud.audio_transforms import AUDIO_TRANSFORMS, audio_collate
-from thesis.mmaud.models.audio_factory import build_audio_model
+from thesis.mmaud.clip_paths import CANONICAL_CLIP_MANIFEST
+from thesis.mmaud.manifest_identity import IDENTITY_KEY
+from thesis.mmaud.models.audio_factory import (
+    AUDIO_MODELS,
+    audio_transform_for_model,
+    build_audio_model,
+)
 from thesis.paths import MMAUD_DATA_DIR, REPO_ROOT
 
 
@@ -127,9 +133,10 @@ def main() -> None:
         type=Path,
         help="JSON path or filename in configs/mmaud; explicit CLI flags override settings",
     )
-    parser.add_argument("--model", choices=("av-dtec", "av-fdti"))
+    parser.add_argument("--model", choices=AUDIO_MODELS)
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--num-workers", type=int, default=0)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--lr", type=float, default=1e-4)
@@ -139,20 +146,32 @@ def main() -> None:
     )
     args = parser.parse_args()
     dataset_settings = {}
+    configured_transform = None
     if args.config is not None:
         try:
             settings = read_audio_config(args.config)
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         dataset_settings = settings.pop("dataset", {})
+        configured_transform = settings.pop("transform", None)
         parser.set_defaults(**settings)
         args = parser.parse_args()
-    if args.model not in ("av-dtec", "av-fdti"):
-        parser.error("set model to av-dtec or av-fdti in the config or with --model")
+    if args.model not in AUDIO_MODELS:
+        parser.error(f"set model to one of {', '.join(AUDIO_MODELS)} in the config or with --model")
+    default_transform = audio_transform_for_model(args.model)
+    transform = configured_transform or default_transform
+    if transform not in AUDIO_TRANSFORMS:
+        parser.error(
+            f"unknown audio transform {transform!r}; choose from {', '.join(AUDIO_TRANSFORMS)}"
+        )
+    if AUDIO_TRANSFORMS[transform] != AUDIO_TRANSFORMS[default_transform]:
+        parser.error(f"audio transform {transform!r} is incompatible with model {args.model!r}")
     if args.device not in ("cpu", "cuda"):
         parser.error("device must be cpu or cuda")
     if args.epochs < 1 or args.batch_size < 1:
         parser.error("epochs and batch size must be positive")
+    if args.num_workers < 0:
+        parser.error("num workers must be nonnegative")
     if args.seed < 0:
         parser.error("seed must be nonnegative")
     if not math.isfinite(args.lr) or args.lr <= 0:
@@ -162,7 +181,7 @@ def main() -> None:
 
     window_mode = dataset_settings.get("window_mode", "online")
     matched_windows = dataset_settings.get("matched_windows", False)
-    clip_manifest = dataset_settings.get("clip_manifest")
+    clip_manifest = Path(dataset_settings.get("clip_manifest", CANONICAL_CLIP_MANIFEST))
     if args.run_dir is None:
         timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S_%fZ")
         run_dir = (
@@ -180,7 +199,9 @@ def main() -> None:
 
     data_root = Path(dataset_settings.get("data_root", MMAUD_DATA_DIR)).expanduser().resolve()
     try:
-        index_path = prepare_audio_index(dataset_settings | {"data_root": data_root})
+        index_path = prepare_audio_index(
+            dataset_settings | {"data_root": data_root, "clip_manifest": clip_manifest}
+        )
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     datasets = {
@@ -208,7 +229,7 @@ def main() -> None:
     model = build_audio_model(args.model).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     shuffle_generator = torch.Generator().manual_seed(args.seed)
-    collate = audio_collate(args.model)
+    collate = audio_collate(transform)
     loaders = {
         "train": DataLoader(
             datasets["train"],
@@ -216,6 +237,8 @@ def main() -> None:
             shuffle=True,
             generator=shuffle_generator,
             collate_fn=collate,
+            num_workers=args.num_workers,
+            persistent_workers=args.num_workers > 0,
             drop_last=False,
         ),
         "val": DataLoader(
@@ -223,6 +246,8 @@ def main() -> None:
             batch_size=args.batch_size,
             shuffle=False,
             collate_fn=collate,
+            num_workers=args.num_workers,
+            persistent_workers=args.num_workers > 0,
             drop_last=False,
         ),
     }
@@ -235,6 +260,7 @@ def main() -> None:
         "model": args.model,
         "epochs": args.epochs,
         "batch_size": args.batch_size,
+        "num_workers": args.num_workers,
         "device": args.device,
         "seed": args.seed,
         "progress": args.progress,
@@ -248,13 +274,13 @@ def main() -> None:
             "reduction": "mean_over_samples_and_coordinates",
             "unit": "m",
         },
-        "transform": args.model,
-        "input_shape": AUDIO_TRANSFORMS[args.model],
+        "transform": transform,
+        "input_shape": AUDIO_TRANSFORMS[transform],
         "data_root": str(data_root),
         "dataset": {
             "data_root": str(data_root),
             "index_path": str(index_path),
-            "clip_manifest": str(clip_manifest) if clip_manifest is not None else None,
+            "clip_manifest": str(clip_manifest),
             "build_if_missing": dataset_settings.get("build_if_missing", False),
             "window_mode": window_mode,
             "matched_windows": matched_windows,
@@ -267,6 +293,8 @@ def main() -> None:
         "val_samples": len(datasets["val"]),
         "torch_version": torch.__version__,
     }
+    if identity := datasets["train"].meta.get(IDENTITY_KEY):
+        config[IDENTITY_KEY] = identity
     if provenance := _git_provenance():
         config["git"] = provenance
     (run_dir / "config.json").write_text(
@@ -300,10 +328,9 @@ def main() -> None:
         with (run_dir / "metrics.jsonl").open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
         summary = " ".join(
-            f"{split}_{key}={value:.6f}"
+            f"{split}_{key}={metrics[key]:.6f}"
             for split, metrics in (("train", train_metrics), ("val", val_metrics))
-            for key, value in metrics.items()
-            if key != "samples"
+            for key in ("coordinate_mae_m", "mean_3d_error_m")
         )
         print(f"epoch={epoch}/{args.epochs} {summary}", flush=True)
         if val_metrics["mean_3d_error_m"] < best_val_error:

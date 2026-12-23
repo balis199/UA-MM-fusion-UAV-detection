@@ -20,3 +20,10 @@ class AudioFDTIEncoder(nn.Module):
     def forward(self, audio: torch.Tensor) -> torch.Tensor:
         features = [self.dropout(branch(audio).relu()).flatten(1) for branch in self.branches]
         return self.embedding(torch.cat(features, dim=1))
+
+
+class AudioFDTIV2Encoder(AudioFDTIEncoder):
+    """Restore the reference ReLU after the audio embedding."""
+
+    def forward(self, audio: torch.Tensor) -> torch.Tensor:
+        return super().forward(audio).relu()
