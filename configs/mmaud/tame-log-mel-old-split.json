@@ -1,0 +1,9 @@
+{
+  "model": "tame",
+  "transform": "av-dtec",
+  "dataset": {
+    "clip_manifest": "clip_assignments/short-clips-v1.json",
+    "window_mode": "online",
+    "matched_windows": true
+  }
+}
