@@ -2,10 +2,15 @@
 
 Exactly matching packet spans, common frame endpoints, and the 50 ms packet-gap
 and packet-age limits are provisional V1 bag-availability checks, not capture
-synchronization claims. Use the left WAV channel: the derived audio notebook
-verifies duplicate stereo channels for V1.
+synchronization claims. Online windows are causal. Centered windows are offline
+and noncausal: their midpoint is the same bag-time endpoint proxy, so
+``packet_age_ns`` describes midpoint lag rather than capture synchronization.
+Use the left WAV channel: the derived audio notebook verifies duplicate stereo
+channels for V1.
 """
 
+import hashlib
+import json
 import sqlite3
 import wave
 from contextlib import closing
@@ -16,16 +21,27 @@ from pathlib import Path
 import numpy as np
 from torch.utils.data import Dataset
 
+from thesis.mmaud.clip_paths import default_clip_index
 from thesis.mmaud.clipping import SPLITS
 from thesis.mmaud.index import AUDIO_ATTACHMENT_POLICY, AUDIO_TOPICS
-from thesis.paths import MMAUD_DATA_DIR, join
+from thesis.mmaud.index_clips import CROSS_SPLIT_POLICY
+from thesis.paths import MMAUD_AUDIO_DATA_DIR, join
 
 SAMPLE_RATE = 48_000
 WINDOW_FRAMES = SAMPLE_RATE
 MAX_PACKET_GAP_NS = 50_000_000
 MAX_PACKET_AGE_NS = 50_000_000
+# Measured FDTI-minus-shared-start offsets, in WAV frames per microphone.
+FDTI_OFFSETS = {
+    "Mavic2": (0, 0, -331, -331),
+    "Mavic3": (0, -328, -379, -431),
+    "Pham4": (0, -96, -333, -333),
+    "Avata": (0, -191, -391, -391),
+    "M300": (0, -96, -290, -290),
+}
 _REBUILD_INSTRUCTIONS = (
-    "rebuild the index with `uv run python scripts/mmaud/sqlite_index.py --replace`"
+    "rebuild the matching index with `uv run python scripts/mmaud/sqlite_index.py --replace`; "
+    "pass `--db` and `--clip-manifest` for a custom index"
 )
 
 
@@ -41,6 +57,7 @@ class _Packet:
 class _PacketIndex:
     by_end: dict[int, _Packet]
     min_offset: int
+    by_start: dict[int, list[_Packet]]
 
 
 @dataclass(frozen=True)
@@ -70,11 +87,15 @@ def _validate_wav(wav: wave.Wave_read, path: Path) -> None:
 
 
 def _read_packet_index(folder: Path, topic: str, rows: list[tuple]) -> _PacketIndex:
-    packets = [
-        _Packet(stamp, join(folder, source), offset, count) for stamp, source, offset, count in rows
-    ]
+    packets = []
+    packet_paths = {}
+    for stamp, source, offset, count in rows:
+        if source not in packet_paths:
+            packet_paths[source] = join(folder, source)
+        packets.append(_Packet(stamp, packet_paths[source], offset, count))
     lengths = {}
     by_end = {}
+    by_start = {}
     for packet in packets:
         if packet.path not in lengths:
             with wave.open(str(packet.path), "rb") as wav:
@@ -95,8 +116,9 @@ def _read_packet_index(folder: Path, topic: str, rows: list[tuple]) -> _PacketIn
                 f"{folder.name} {topic}: ambiguous duplicate span key at frame {frame_end}"
             )
         by_end[frame_end] = packet
+        by_start.setdefault(packet.offset, []).append(packet)
     min_offset = min((packet.offset for packet in packets), default=0)
-    return _PacketIndex(by_end, min_offset)
+    return _PacketIndex(by_end, min_offset, by_start)
 
 
 def _attached_endpoints(
@@ -152,8 +174,11 @@ def _find_window(
     gt_ns: int,
     clip_start_ns: int,
     clip_end_ns: int,
+    *,
+    centered: bool = False,
 ) -> tuple[_Window, int] | str:
-    start = endpoint.offset + endpoint.count - WINDOW_FRAMES
+    midpoint = endpoint.offset + endpoint.count
+    start = midpoint - (WINDOW_FRAMES // 2 if centered else WINDOW_FRAMES)
     if start < 0:
         return "short"
 
@@ -168,7 +193,15 @@ def _find_window(
         used.append(previous)
         current = previous
 
-    if any(packet.stamp_ns > gt_ns for packet in used):
+    if centered:
+        current = endpoint
+        while current.offset + current.count < start + WINDOW_FRAMES:
+            following = index.by_start.get(current.offset + current.count)
+            if not following or len(following) != 1 or following[0].path != endpoint.path:
+                return "discontinuous"
+            current = following[0]
+            used.append(current)
+    elif any(packet.stamp_ns > gt_ns for packet in used):
         return "future_packet"
     if not clip_start_ns <= gt_ns < clip_end_ns or any(
         not clip_start_ns <= packet.stamp_ns < clip_end_ns for packet in used
@@ -186,22 +219,74 @@ def _find_window(
     return _Window(endpoint.path, start), age_ns
 
 
-class MMAUDAudioDataset(Dataset):
-    """Read indexed WAV spans without retaining SQLite or WAV handles."""
+def _evaluate_windows(
+    mode: str,
+    indexes: tuple[_PacketIndex, ...],
+    endpoints: list[_Packet],
+    gt_ns: int,
+    clip_start_ns: int,
+    clip_end_ns: int,
+) -> tuple[list[_Window], list[int], str | None]:
+    if not endpoints:
+        return [], [], "missing_common"
+    windows = []
+    ages = []
+    for index, packet in zip(indexes, endpoints, strict=True):
+        result = _find_window(
+            index, packet, gt_ns, clip_start_ns, clip_end_ns, centered=mode == "centered"
+        )
+        if isinstance(result, str):
+            return [], [], result
+        window, age_ns = result
+        windows.append(window)
+        ages.append(age_ns)
+    return windows, ages, None
 
-    def __init__(self, split: str, *, data_root: Path | str = MMAUD_DATA_DIR) -> None:
+
+class MMAUDAudioDataset(Dataset):
+    """Read indexed WAV spans without retaining SQLite or WAV handles.
+
+    ``online`` retains the causal V1 window. ``centered`` reads an offline,
+    noncausal window around the same endpoint proxy; its midpoint lag is reported
+    in ``packet_age_ns``. ``matched_windows`` intersects both modes' valid anchors.
+    """
+
+    def __init__(
+        self,
+        split: str,
+        *,
+        data_root: Path | str = MMAUD_AUDIO_DATA_DIR,
+        index_path: Path | str | None = None,
+        window_mode: str = "online",
+        matched_windows: bool = False,
+        use_fdti_offsets: bool = False,
+    ) -> None:
         if split not in SPLITS:
             raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
+        if window_mode not in {"online", "centered"}:
+            raise ValueError("window_mode must be 'online' or 'centered'")
         self.split = split
         self.data_root = Path(data_root)
+        self.window_mode = window_mode
+        self.matched_windows = matched_windows
+        self.use_fdti_offsets = use_fdti_offsets
+        if use_fdti_offsets and window_mode != "online":
+            raise ValueError("use_fdti_offsets requires window_mode='online'")
         self.rejections: dict[str, dict[str, int]] = {}
         self._samples: list[_Sample] = []
 
-        database = self.data_root / "index.db"
+        database = (
+            Path(index_path) if index_path is not None else default_clip_index(self.data_root)
+        )
         if not database.is_file():
             raise FileNotFoundError(database)
         with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             self.meta = dict(conn.execute("SELECT key, value FROM build_meta"))
+            if "diagnostic_identity" in self.meta:
+                raise ValueError(f"{database}: diagnostic audio indexes are unsupported")
+            boundary_policy = self.meta.get("clip_boundary_policy", "clip")
+            if boundary_policy not in {"clip", CROSS_SPLIT_POLICY}:
+                raise ValueError(f"unknown clip_boundary_policy {boundary_policy!r}")
             policy = self.meta.get("audio_attachment_policy")
             if policy != AUDIO_ATTACHMENT_POLICY:
                 raise ValueError(
@@ -245,29 +330,58 @@ class MMAUDAudioDataset(Dataset):
                 folder = self.data_root / "derived" / sequence
                 for topic in AUDIO_TOPICS:
                     rows = conn.execute(
+                        # Frame-span lookup does not depend on database row order.
                         """SELECT ts_ns, source_path, sample_offset, sample_count
                            FROM observations
-                           WHERE sequence = ? AND topic = ?
-                           ORDER BY ts_ns, observation_id""",
+                           WHERE sequence = ? AND topic = ?""",
                         (sequence, topic),
                     ).fetchall()
                     packet_indexes[sequence, topic] = _read_packet_index(folder, topic, rows)
 
+        cross_split = boundary_policy == CROSS_SPLIT_POLICY
+        if window_mode == "online":
+            clip_policy = (
+                "contributing packets may cross clip and split boundaries"
+                if cross_split
+                else "contributing packets stay inside the clip"
+            )
+            window_policy = (
+                f"last {WINDOW_FRAMES} contiguous frames ending at the "
+                f"{AUDIO_ATTACHMENT_POLICY} attachment with exactly matching spans and all "
+                f"four bag timestamps at or before gt_ns; {clip_policy}; provisional "
+                f"{MAX_PACKET_GAP_NS // 1_000_000} ms gap and "
+                f"{MAX_PACKET_AGE_NS // 1_000_000} ms age limits for the V1 "
+                "bag-availability baseline; equal frame endpoints do not claim "
+                "capture synchronization"
+            )
+        else:
+            half_frames = WINDOW_FRAMES // 2
+            clip_policy = (
+                "contributing packets stay in one WAV path and recording but may cross clip "
+                "and split boundaries"
+                if cross_split
+                else "contributing packets stay in one WAV path and the same clip without "
+                "split or recording crossing"
+            )
+            window_policy = (
+                f"offline/noncausal centered {WINDOW_FRAMES} frame window with {half_frames} "
+                "frames on each side of the existing latest shared complete packet frame "
+                "endpoint at or before gt_ns; the endpoint is a bag-time midpoint proxy, not "
+                "capture synchronization; packet_age_ns is gt_ns minus each endpoint bag "
+                "timestamp at that midpoint (midpoint lag); future WAV spans may be read; "
+                f"frame and clip intervals are half-open, {clip_policy}; provisional "
+                f"{MAX_PACKET_GAP_NS // 1_000_000} ms gap and "
+                f"{MAX_PACKET_AGE_NS // 1_000_000} ms age limits apply"
+            )
         self.meta.update(
             {
                 "audio_window_frames": str(WINDOW_FRAMES),
                 "audio_max_packet_gap_ns": str(MAX_PACKET_GAP_NS),
                 "audio_max_packet_age_ns": str(MAX_PACKET_AGE_NS),
-                "audio_window_policy": (
-                    f"last {WINDOW_FRAMES} contiguous frames ending at the "
-                    f"{AUDIO_ATTACHMENT_POLICY} attachment with exactly matching spans and all "
-                    "four bag timestamps at "
-                    "or before gt_ns; contributing packets stay inside the clip; provisional "
-                    f"{MAX_PACKET_GAP_NS // 1_000_000} ms gap and "
-                    f"{MAX_PACKET_AGE_NS // 1_000_000} ms age limits for the V1 "
-                    "bag-availability baseline; equal frame endpoints do not claim "
-                    "capture synchronization"
-                ),
+                "audio_window_mode": window_mode,
+                "audio_window_policy": window_policy,
+                "use_fdti_offsets": str(use_fdti_offsets).lower(),
+                "fdti_offsets_frames": json.dumps(FDTI_OFFSETS, sort_keys=True),
             }
         )
 
@@ -280,24 +394,23 @@ class MMAUDAudioDataset(Dataset):
                 sequence,
                 gt_ns,
             )
-            windows = []
-            ages = []
-            rejection = None
-            if not endpoints:
-                rejection = "missing_common"
-            else:
-                for index, packet in zip(indexes, endpoints, strict=True):
-                    result = _find_window(index, packet, gt_ns, clip_start_ns, clip_end_ns)
-                    if isinstance(result, str):
-                        rejection = result
-                        break
-                    window, age_ns = result
-                    windows.append(window)
-                    ages.append(age_ns)
+
+            modes = ("online", "centered") if matched_windows else (window_mode,)
+            window_start_ns, window_end_ns = (
+                (0, 2**63 - 1) if cross_split else (clip_start_ns, clip_end_ns)
+            )
+            results = {
+                mode: _evaluate_windows(
+                    mode, indexes, endpoints, gt_ns, window_start_ns, window_end_ns
+                )
+                for mode in modes
+            }
+            rejection = next((results[mode][2] for mode in modes if results[mode][2]), None)
             if rejection is not None:
                 counts = self.rejections.setdefault(sequence, {})
                 counts[rejection] = counts.get(rejection, 0) + 1
                 continue
+            windows, ages, _ = results[window_mode]
             self._samples.append(
                 _Sample(
                     sequence,
@@ -309,16 +422,45 @@ class MMAUDAudioDataset(Dataset):
                 )
             )
 
+        anchor_json = json.dumps(
+            [[sample.sequence, sample.gt_ns, sample.clip_id] for sample in self._samples],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        self.meta["audio_anchor_sha256"] = hashlib.sha256(anchor_json.encode()).hexdigest()
+
     def __len__(self) -> int:
         return len(self._samples)
+
+    def sample_indices_by_clip(self) -> dict[str, list[int]]:
+        """Group sample indices by clip without reading PCM."""
+        clips: dict[str, list[int]] = {}
+        for index, sample in enumerate(self._samples):
+            clips.setdefault(sample.clip_id, []).append(index)
+        return clips
+
+    def sample_indices_by_sequence(self) -> dict[str, list[int]]:
+        """Group sample indices by recording without reading PCM."""
+        sequences: dict[str, list[int]] = {}
+        for index, sample in enumerate(self._samples):
+            sequences.setdefault(sample.sequence, []).append(index)
+        return sequences
 
     def __getitem__(self, index: int) -> dict:
         sample = self._samples[index]
         audio = np.empty((len(AUDIO_TOPICS), WINDOW_FRAMES), dtype=np.float32)
         for channel, window in enumerate(sample.windows):
+            if self.use_fdti_offsets and sample.sequence not in FDTI_OFFSETS:
+                raise ValueError(f"no measured FDTI offsets for sequence {sample.sequence!r}")
+            offset = FDTI_OFFSETS[sample.sequence][channel] if self.use_fdti_offsets else 0
+            start = window.start + offset
             with wave.open(str(window.path), "rb") as wav:
                 _validate_wav(wav, window.path)
-                wav.setpos(window.start)
+                if start < 0 or start + WINDOW_FRAMES > wav.getnframes():
+                    raise ValueError(
+                        f"{sample.sequence}: FDTI offset window is outside {window.path}"
+                    )
+                wav.setpos(start)
                 raw = wav.readframes(WINDOW_FRAMES)
             pcm = np.frombuffer(raw, dtype="<i2")
             if pcm.size != WINDOW_FRAMES * 2:

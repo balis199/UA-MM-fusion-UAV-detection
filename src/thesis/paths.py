@@ -3,23 +3,23 @@
 Set MMAUD_DATA_DIR (and any other env override) before importing this module;
 the constants are resolved once at import time and later env changes have no effect.
 
-Generic dirs (DATA_DIR, OUTPUT_DIR, MODEL_WEIGHTS_DIR) plus one
-dataset-root constant per dataset (ANTI_UAV_DATA_DIR, MMAUD_DATA_DIR). All
+Generic dirs (DATA_DIR, OUTPUT_DIR, MODEL_WEIGHTS_DIR) and dataset roots. All
 directory constants are anchored at REPO_ROOT, so they resolve correctly
 regardless of the working directory the
 code (notebook, script, ...) is launched from. Never hardcode paths elsewhere.
-Dataset roots can be redirected with an environment variable of the same name
-(e.g. MMAUD_DATA_DIR=D:\\MMAUD). MMAUD_DATA_DIR defaults to the external disk D:\\MMAUD when that directory
-exists, else the repo-local data/MMAUD (with a warning).
+MMAUD_DATA_DIR can be set in the environment. It defaults to the external disk
+D:\\MMAUD when that directory exists, else the repo-local data/MMAUD (with a warning).
+MMAUD_AUDIO_DATA_DIR also respects MMAUD_DATA_DIR when set; otherwise it prefers
+repo-local derived audio so training does not need the external disk.
 
-Data access rule: read dataset files only via these constants + `join()`. For MMAUD,
+Use these constants and `join()` for local dataset paths. For raw MMAUD files,
 use the helpers in `src/thesis/mmaud/data.py` (`mmaud_path` / `mmaud_url` /
 `mmaud_files`), which do exactly this: read from MMAUD_DATA_DIR when the file is
 there, else fetch just that file on the fly from Hugging Face (Yuan-Shenghai/MMAUD)
 via huggingface_hub (hf_hub_download into the HF cache, or hf_hub_url for
 streaming); never download into the repo.
-Tests must cover both modes: a populated local MMAUD_DATA_DIR and the on-the-fly HF
-fallback (tiny fixtures or a mocked huggingface_hub).
+Derived data and SQLite indexes stay local. Tests of raw MMAUD access cover
+both populated local data and the mocked Hugging Face fallback.
 
 The sqlite index stores frame paths relative to the dataset root, with Windows
 separators if the index was built on Windows. `join()` accepts both separator
@@ -65,6 +65,16 @@ def _mmaud_data_dir() -> Path:
 
 
 MMAUD_DATA_DIR = _mmaud_data_dir()
+
+
+def _mmaud_audio_data_dir() -> Path:
+    local = DATA_DIR / "MMAUD"
+    if not os.environ.get("MMAUD_DATA_DIR") and any(local.glob("derived/*/audio.parquet")):
+        return local
+    return MMAUD_DATA_DIR
+
+
+MMAUD_AUDIO_DATA_DIR = _mmaud_audio_data_dir()
 
 
 def join(root: Path | str, relative: str | Path) -> Path:

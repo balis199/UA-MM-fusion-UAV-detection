@@ -1,5 +1,7 @@
 r"""Extract one MMAUD sequence into derived files under `D:\MMAUD\derived\<seq>/`.
 
+Bounded windows use isolated folders under the sibling `D:\MMAUD\derived_windows\` root.
+
 Written once per sequence so both the Rerun replayer and the detection dataloader
 can read them without touching the multi-GB bz2 bags:
 
@@ -80,8 +82,9 @@ def extract_sequence(
     """Extract a sequence's rosbag into derived files; returns the output dir.
 
     Skips modalities already present in `manifest.json` for the same `--start`/
-    `--duration` window (a different window restarts extraction). Camera frames are
-    JPEG (`jpeg_quality`); lidar/radar/ground truth are Parquet. Never touches the bags."""
+    `--duration` window. Bounded windows write to isolated folders, while a full
+    extraction keeps using `derived_dir(seq)`. Camera frames are JPEG (`jpeg_quality`);
+    lidar/radar/ground truth are Parquet. Never touches the bags."""
     seq = sequence_filter(sequence)
     bags = [b for b in mmaud_bags(seq, kind="rosbag") if bag_status(b) == "ok"]
     gt_bags = [b for b in mmaud_bags(seq, kind="ground_truth") if bag_status(b) == "ok"]
@@ -89,23 +92,28 @@ def extract_sequence(
     if not paths:
         raise FileNotFoundError(f"no complete bags on disk for sequence {seq!r}")
 
+    window = {"start": start, "duration": duration}
     out = derived_dir(seq)
-    if clean:
-        shutil.rmtree(out, ignore_errors=True)
-    (out / "frames").mkdir(parents=True, exist_ok=True)
+    if start is not None or duration is not None:
+        key = quote(json.dumps(window, sort_keys=True, separators=(",", ":")), safe="")
+        out = DERIVED_ROOT.parent / "derived_windows" / seq / key
+    if clean and out.exists():
+        shutil.rmtree(out)
     manifest_path = out / "manifest.json"
     manifest = (
         json.loads(manifest_path.read_text(encoding="utf-8"))
         if manifest_path.is_file()
         else {"sequence": seq, "bags": [str(p) for p in paths], "modalities": {}}
     )
-    # a --start/--duration window changes the output, so only resume a matching manifest;
-    # a manifest without a window key is from before window tracking: treat as mismatch
-    window = {"start": start, "duration": duration}
-    if manifest.get("window") != window:
+    if "window" in manifest and manifest["window"] != window:
+        raise RuntimeError(
+            f"{out} contains outputs for a different window; refusing to mix them with "
+            "this extraction. Verify the existing outputs before rebuilding with --clean."
+        )
+    (out / "frames").mkdir(parents=True, exist_ok=True)
+    if "window" not in manifest:
         manifest["modalities"] = {}
-        # a changed window invalidates the audio too: drop its outputs so a stale
-        # audio.parquet/WAV pair from the old window is never visible
+        # Without window metadata, stale audio offsets cannot be trusted.
         (out / "audio.parquet").unlink(missing_ok=True)
         audio_dir = out / "audio"
         if audio_dir.is_dir():

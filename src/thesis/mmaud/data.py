@@ -1,8 +1,7 @@
-"""MMAUD data access: one entry point for disk vs on-the-fly Hugging Face reads.
+"""Raw MMAUD access: one entry point for disk vs on-the-fly Hugging Face reads.
 
-All upcoming MMAUD scripts and notebooks read files through `mmaud_path()` (or
-`mmaud_url()` for streaming), never by hand-rolling `MMAUD_DATA_DIR` joins or
-`hf_hub_download` calls:
+For raw files, use `mmaud_path()` or `mmaud_url()` for streaming. Derived
+Parquet, JPEGs, WAVs and SQLite indexes are local artifacts, not Hub lookups.
 
 - `mmaud_path(relative)` returns the file under `MMAUD_DATA_DIR` when it exists
   there, otherwise fetches just that file from Hugging Face (`REPO_ID`) into the
@@ -31,8 +30,8 @@ downstream tasks (e.g. the rosbag replayer) only show that
 sequence instead of all sequences. Set it with `scripts/mmaud/select_sequence.py`.
 Pass `sequence=ALL` to the listing helpers to ignore the saved selection.
 
-Tests must cover both modes: a populated local MMAUD_DATA_DIR
-and the on-the-fly HF fallback (tiny fixtures or a mocked huggingface_hub).
+Tests of raw access must cover populated local data and the on-the-fly HF
+fallback (tiny fixtures or a mocked huggingface_hub).
 """
 
 from __future__ import annotations

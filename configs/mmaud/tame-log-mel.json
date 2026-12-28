@@ -1,0 +1,10 @@
+{
+  "model": "tame",
+  "transform": "av-dtec",
+  "batch_size": 2,
+  "dataset": {
+    "clip_manifest": "clip_assignments/mmaud-sectioned-short-clips-v1.json",
+    "window_mode": "online",
+    "matched_windows": true
+  }
+}

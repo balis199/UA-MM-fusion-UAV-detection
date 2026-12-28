@@ -2,6 +2,7 @@
 
 import argparse
 from itertools import islice
+from pathlib import Path
 
 import torch
 from torch.utils.data import DataLoader
@@ -14,6 +15,7 @@ from thesis.mmaud.clipping import SPLITS
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=SPLITS, default="train")
+    parser.add_argument("--index-path", type=Path)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--num-workers", type=int, default=0)
     parser.add_argument("--max-batches", type=int, default=1)
@@ -22,7 +24,7 @@ def main() -> None:
     if args.batch_size < 1 or args.num_workers < 0 or args.max_batches < 1:
         parser.error("batch size and max batches must be positive; workers cannot be negative")
 
-    dataset = MMAUDAudioDataset(args.split)
+    dataset = MMAUDAudioDataset(args.split, index_path=args.index_path)
     print(f"{args.split}: {len(dataset)} usable anchors; rejected: {dataset.rejections}")
     print(f"Clip manifest SHA-256: {dataset.meta['clip_manifest_sha256']}")
     if not len(dataset):
