@@ -28,8 +28,15 @@ from thesis.mmaud.clipping import (
     open_outage_interval,
     plan_recording,
     sensor_availability,
+    subtract_intervals,
 )
 from thesis.mmaud.clipping import check_invariants as check_section_invariants
+from thesis.mmaud.fdti_repeats import (
+    REPEAT_BLOCKS,
+    REPEAT_FRACTIONS,
+    REPEAT_STRATEGY,
+    repeat_split_counts,
+)
 from thesis.mmaud.index import (
     LEICA_TOPICS,
     V1_SEQUENCES,
@@ -38,9 +45,11 @@ from thesis.mmaud.index import (
     read_derived_sequence,
 )
 from thesis.mmaud.index_clips import (
+    CROSS_SPLIT_POLICY,
     SECTION_STRATEGY,
     SECTIONED_SHORT_STRATEGY,
     FrozenClip,
+    context_offset_ns,
     validate_frozen_clip_eligibility,
     validate_manifest_payload,
 )
@@ -231,6 +240,123 @@ def _create_section_assignment(
     return manifest
 
 
+def _create_repeat_assignment(
+    config: ShortClipConfig,
+    recordings: tuple[str, ...],
+    data_root: Path,
+) -> dict:
+    repeat_config = ClipConfig(
+        split_fractions=dict(REPEAT_FRACTIONS),
+        min_gap_s=0.0,
+        context_s=0.0,
+        rgb_max_age_ms=config.rgb_max_age_ms,
+        audio_window_ms=config.audio_window_ms,
+        min_audio_channels=config.min_audio_channels,
+        audio_max_gap_s=config.audio_max_gap_s,
+        lidar_max_age_ms=config.lidar_max_age_ms,
+        min_lidar_sensors=config.min_lidar_sensors,
+        gt_gap_factor=config.gt_gap_factor,
+        gt_gap_min_s=config.gt_gap_min_s,
+    )
+    repeat_config.validate()
+    clips = []
+    for recording in recordings:
+        lanes, _, _ = _load_recording(data_root, recording)
+        gt_ts = np.asarray(lanes[GT_LANE], dtype=np.int64)
+        rgb_ts = np.asarray(lanes.get(RGB_LANE, np.empty(0, np.int64)), dtype=np.int64)
+        if len(gt_ts) == 0 or len(rgb_ts) == 0:
+            raise ValueError(
+                f"{recording}: need both relative GT and RGB lanes for the base extent"
+            )
+        extent = (
+            max(int(gt_ts[0]), int(rgb_ts[0])),
+            min(int(gt_ts[-1]), int(rgb_ts[-1])),
+        )
+        if extent[0] >= extent[1]:
+            raise ValueError(f"{recording}: empty base extent {extent}")
+        candidates = gt_ts[(gt_ts >= extent[0]) & (gt_ts < extent[1])]
+        anchors = candidates[sensor_availability(candidates, lanes, repeat_config)["all"]]
+        if len(anchors) < 7 * REPEAT_BLOCKS:
+            raise ValueError(
+                f"{recording}: fdti_repeats requires at least {7 * REPEAT_BLOCKS} "
+                f"sensor-available GT anchors; found {len(anchors)}"
+            )
+
+        blocks = []
+        repeat_size, larger_repeats = divmod(len(anchors), REPEAT_BLOCKS)
+        anchor_offset = 0
+        previous_cumulative = [0] * len(SPLITS)
+        for repeat_index in range(REPEAT_BLOCKS):
+            size = repeat_size + int(repeat_index < larger_repeats)
+            repeat_anchors = anchors[anchor_offset : anchor_offset + size]
+            anchor_offset += size
+            cumulative = repeat_split_counts(anchor_offset)
+            counts = [
+                current - previous
+                for current, previous in zip(cumulative, previous_cumulative, strict=True)
+            ]
+            if any(count <= 0 for count in counts):
+                raise ValueError(
+                    f"{recording}: cumulative repeat apportionment produced non-positive "
+                    f"local counts in repeat {repeat_index}: {counts}"
+                )
+            previous_cumulative = cumulative
+            split_offset = 0
+            for split, count in zip(SPLITS, counts, strict=True):
+                block_anchors = repeat_anchors[split_offset : split_offset + count]
+                blocks.append((split, block_anchors))
+                split_offset += count
+
+        open_outages = [
+            open_outage_interval(outage)
+            for outage in gt_outages(
+                candidates, repeat_config.gt_gap_factor, repeat_config.gt_gap_min_s
+            )
+        ]
+        for block_index, (split, block_anchors) in enumerate(blocks):
+            nominal_start = extent[0] if block_index == 0 else int(block_anchors[0])
+            nominal_end = (
+                extent[1] if block_index == len(blocks) - 1 else int(blocks[block_index + 1][1][0])
+            )
+            fragments = subtract_intervals(nominal_start, nominal_end, open_outages)
+            retained = 0
+            for fragment_index, (start, end) in enumerate(fragments):
+                n_eligible = int(((block_anchors >= start) & (block_anchors < end)).sum())
+                if not n_eligible:
+                    continue
+                item = {
+                    "recording": recording,
+                    "clip_id": f"{recording}:s{block_index:03d}c{fragment_index:02d}",
+                    "split": split,
+                    "nominal_start_ns": nominal_start,
+                    "nominal_end_ns": nominal_end,
+                    "start_ns": start,
+                    "end_ns": end,
+                    "n_eligible": n_eligible,
+                }
+                FrozenClip(**item).validate()
+                clips.append(item)
+                retained += n_eligible
+            if retained != len(block_anchors):
+                raise ValueError(
+                    f"{recording}: logical repeat block {block_index} lost assigned anchors"
+                )
+
+    settings = asdict(repeat_config)
+    settings.pop("split_sections")
+    settings.pop("long_recording_s")
+    settings.update(repeat_blocks=REPEAT_BLOCKS, boundary_policy=CROSS_SPLIT_POLICY)
+    manifest = {
+        "schema_version": 1,
+        "strategy": REPEAT_STRATEGY,
+        "interval_convention": _INTERVAL_CONVENTION,
+        "config": settings,
+        "clips": clips,
+    }
+    _read_assignment(manifest)
+    return manifest
+
+
 def create_assignment(
     config: ShortClipConfig,
     recordings: Iterable[str],
@@ -238,6 +364,7 @@ def create_assignment(
     *,
     split_sections: Mapping[str, int] | None = None,
     subdivide_sections: bool = False,
+    fdti_repeats: bool = False,
 ) -> dict:
     """Plan selected recordings in memory and return a frozen manifest V1 dictionary."""
     config.validate()
@@ -247,6 +374,12 @@ def create_assignment(
     if len(set(names)) != len(names):
         raise ValueError("recordings must be distinct")
     _validate_supported_recording_names(names)
+    if fdti_repeats:
+        if split_sections is not None or subdivide_sections:
+            raise ValueError("fdti_repeats cannot be combined with section options")
+        if config.clip_overrides:
+            raise ValueError("clip_overrides are not supported with fdti_repeats")
+        return _create_repeat_assignment(config, names, Path(data_root))
     if subdivide_sections and split_sections is None:
         raise ValueError("subdivide_sections requires non-None split_sections")
     if split_sections is not None:
@@ -382,7 +515,9 @@ def _inspect_clips(
     data_root: Path,
     recordings: set[str] | None,
     validated: Mapping[str, _AnalysisInputs] | None = None,
+    boundary_policy: str = "clip",
 ) -> tuple[list[dict], dict[str, dict]]:
+    offset_ns = context_offset_ns(config, boundary_policy)
     if recordings is not None:
         clips = [item for item in clips if item[0].recording in recordings]
     by_recording = defaultdict(list)
@@ -403,10 +538,7 @@ def _inspect_clips(
         )
         for index in indexes:
             clip, original = clips[index]
-            stamps = available[
-                (available >= clip.start_ns + config.effective_context_ns)
-                & (available < clip.end_ns)
-            ]
+            stamps = available[(available >= clip.start_ns + offset_ns) & (available < clip.end_ns)]
             xyz = candidate_xyz[np.searchsorted(candidate_ts, stamps)]
             row = dict(original)
             row.update(_track_metrics(stamps, xyz))
@@ -425,7 +557,8 @@ def inspect_assignment(
     so they need not equal the original planned safety buffer.
     """
     config, clips = _read_assignment(manifest)
-    return _inspect_clips(config, clips, Path(data_root), None)
+    boundary_policy = manifest["config"].get("boundary_policy", "clip")
+    return _inspect_clips(config, clips, Path(data_root), None, boundary_policy=boundary_policy)
 
 
 def _availability_inputs(
@@ -449,6 +582,7 @@ def preview_assignment(
 ) -> tuple[list[dict], dict[str, dict], list[str]]:
     """Validate every V1 entry with builder reads, then render only that buildable subset."""
     config, clips = _read_assignment(manifest)
+    boundary_policy = manifest["config"].get("boundary_policy", "clip")
     recordings = {clip.recording for clip, _ in clips}
     indexed = sorted(recordings.intersection(V1_SEQUENCES))
     if not indexed:
@@ -467,10 +601,19 @@ def preview_assignment(
             raise ValueError(f"{folder}: {exc}") from exc
         candidates, candidate_xyz, lanes = _availability_inputs(derived)
         recording_clips = [clip for clip, _ in clips if clip.recording == recording]
-        available = validate_frozen_clip_eligibility(recording_clips, candidates, lanes, config)
+        available = validate_frozen_clip_eligibility(
+            recording_clips, candidates, lanes, config, boundary_policy
+        )
         validated[recording] = (lanes, candidates, candidate_xyz, available)
 
-    rows, timelines = _inspect_clips(config, clips, Path(data_root), set(indexed), validated)
+    rows, timelines = _inspect_clips(
+        config,
+        clips,
+        Path(data_root),
+        set(indexed),
+        validated,
+        boundary_policy,
+    )
     return rows, timelines, not_indexed
 
 

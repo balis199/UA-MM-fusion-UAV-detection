@@ -1,0 +1,11 @@
+{
+  "model": "av-fdti-v2",
+  "transform": "av-fdti-v2",
+  "batch_size": 32,
+  "dataset": {
+    "clip_manifest": "clip_assignments/mmaud-fdti-repeats-v1.json",
+    "index_path": "../../data/MMAUD/indexes/mmaud-fdti-repeats-v1.db",
+    "window_mode": "online",
+    "matched_windows": false
+  }
+}

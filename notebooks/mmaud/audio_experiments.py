@@ -36,9 +36,9 @@ def _():
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
-    from thesis.paths import REPO_ROOT
+    from thesis.paths import MMAUD_AUDIO_DATA_DIR, REPO_ROOT
 
-    return REPO_ROOT, go, json, make_subplots
+    return MMAUD_AUDIO_DATA_DIR, REPO_ROOT, go, json, make_subplots
 
 
 @app.cell
@@ -210,7 +210,7 @@ def _():
 
 
 @app.cell
-def _(load_dataset):
+def _(MMAUD_AUDIO_DATA_DIR, load_dataset):
     def build_preview(run_dir, config, config_error):
         """Get both splits' datasets and the run's best.pt weights on demand."""
         if config is None:
@@ -228,17 +228,29 @@ def _(load_dataset):
                 "error": "no best.pt in this run; train it first to enable the preview",
                 "warnings": [],
             }
-        from pathlib import Path
+        from pathlib import Path, PureWindowsPath
 
         import torch
 
         from thesis.mmaud.clip_paths import default_clip_index
         from thesis.mmaud.manifest_identity import IDENTITY_KEY
-        from thesis.mmaud.models.audio_factory import build_audio_model
+        from thesis.mmaud.models.audio.audio_factory import build_audio_model
+        from thesis.paths import MMAUD_EXTERNAL_DATA_DIR
 
         try:
             index_path = dataset_cfg.get("index_path")
             database = Path(index_path) if index_path is not None else default_clip_index(data_root)
+            saved_root = PureWindowsPath(str(data_root))
+            if saved_root == PureWindowsPath(MMAUD_EXTERNAL_DATA_DIR):
+                try:
+                    relative_index = PureWindowsPath(str(database)).relative_to(saved_root)
+                except ValueError:
+                    pass
+                else:
+                    copied_index = Path(MMAUD_AUDIO_DATA_DIR).joinpath(*relative_index.parts)
+                    if copied_index.is_file():
+                        data_root = MMAUD_AUDIO_DATA_DIR
+                        database = copied_index
             index_stat = database.stat()
             splits = {
                 split: load_dataset(
@@ -279,8 +291,10 @@ def _(load_dataset):
                 )
         if not usable:
             return {"error": "neither split has usable audio anchors", "warnings": warnings}
+        head = config.get("head", "point")
+        model_kwargs = {"head": head} if head != "point" else {}
         try:
-            model = build_audio_model(config.get("model"))
+            model = build_audio_model(config.get("model"), **model_kwargs)
             model.load_state_dict(torch.load(weights_path, map_location="cpu", weights_only=True))
         except (KeyError, RuntimeError, ValueError) as err:
             return {
@@ -294,6 +308,7 @@ def _(load_dataset):
             "splits": usable,
             "clips": {split: dataset.sample_indices_by_clip() for split, dataset in usable.items()},
             "model": model,
+            "head": head,
             "transform": config.get("transform") or config.get("model"),
         }
 
@@ -315,7 +330,10 @@ def _(load_dataset):
         gt_ns = []
         with torch.inference_mode():
             for batch in loader:
-                predictions.append(preview["model"](batch["audio"]))
+                output = preview["model"](batch["audio"])
+                predictions.append(
+                    output.xyz_m if preview.get("head", "point") == "gaussian" else output
+                )
                 targets.append(batch["xyz_m"])
                 gt_ns.append(batch["gt_ns"])
         gt_ns = torch.cat(gt_ns).numpy().astype("int64")

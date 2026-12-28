@@ -23,11 +23,13 @@ from thesis.mmaud.clipping import (
     ClipConfig,
     sensor_availability,
 )
+from thesis.mmaud.fdti_repeats import REPEAT_BLOCKS, REPEAT_FRACTIONS, REPEAT_STRATEGY
 from thesis.mmaud.manifest_identity import manifest_metadata
 from thesis.mmaud.short_clips import ShortClipConfig
 
 SECTION_STRATEGY = "mmaud-section-clips-v1"
 SECTIONED_SHORT_STRATEGY = "mmaud-sectioned-short-clips-v1"
+CROSS_SPLIT_POLICY = "cross_split"
 _SAFE_RECORDING_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 _RESERVED_MANIFEST_NAMES = {
@@ -100,6 +102,15 @@ class FrozenClip:
             raise ValueError(f"{self.clip_id}: invalid clip bounds or eligible count")
 
 
+def context_offset_ns(config: ClipConfig, boundary_policy: str = "clip") -> int:
+    """Return the lookback excluded at a clip start for the selected boundary policy."""
+    if boundary_policy == CROSS_SPLIT_POLICY:
+        return 0
+    if boundary_policy == "clip":
+        return config.effective_context_ns
+    raise ValueError(f"unknown clip boundary policy {boundary_policy!r}")
+
+
 def validate_manifest_payload(
     payload: Mapping,
 ) -> tuple[
@@ -130,7 +141,35 @@ def validate_manifest_payload(
         )
 
     strategy = payload.get("strategy")
-    if strategy in (SECTION_STRATEGY, SECTIONED_SHORT_STRATEGY):
+    boundary_policy = settings.get("boundary_policy", "clip")
+    if strategy != REPEAT_STRATEGY and boundary_policy != "clip":
+        raise ValueError(
+            f"boundary_policy={boundary_policy!r} requires strategy={REPEAT_STRATEGY!r}"
+        )
+    if strategy == REPEAT_STRATEGY:
+        if (
+            type(settings.get("repeat_blocks")) is not int
+            or settings["repeat_blocks"] != REPEAT_BLOCKS
+        ):
+            raise ValueError(f"repeat manifests require repeat_blocks={REPEAT_BLOCKS}")
+        if boundary_policy != CROSS_SPLIT_POLICY:
+            raise ValueError(f"repeat manifests require boundary_policy={CROSS_SPLIT_POLICY!r}")
+        if settings.get("split_fractions") != REPEAT_FRACTIONS:
+            raise ValueError(f"repeat manifests require split_fractions={REPEAT_FRACTIONS}")
+        if any(
+            type(settings.get(name)) not in (int, float) or settings[name] != 0
+            for name in ("min_gap_s", "context_s")
+        ):
+            raise ValueError("repeat manifests require zero min_gap_s and context_s")
+        config = ClipConfig(
+            **{
+                field.name: settings[field.name]
+                for field in fields(ClipConfig)
+                if field.name in settings
+                and field.name not in {"split_sections", "long_recording_s"}
+            }
+        )
+    elif strategy in (SECTION_STRATEGY, SECTIONED_SHORT_STRATEGY):
         if settings.get("clip_overrides"):
             raise ValueError("clip_overrides are not supported by section-clip manifests")
         if strategy == SECTIONED_SHORT_STRATEGY:
@@ -163,6 +202,7 @@ def validate_manifest_payload(
             gt_gap_min_s=short_config.gt_gap_min_s,
         )
     config.validate()
+    context_offset_ns(config, boundary_policy)
 
     grouped = defaultdict(list)
     clips = []
@@ -180,7 +220,11 @@ def validate_manifest_payload(
     for recording, recording_clips in grouped.items():
         recording_clips.sort(key=lambda clip: clip.start_ns)
         for left, right in pairwise(recording_clips):
-            min_gap = config.gap_ns if left.split != right.split else 0
+            min_gap = (
+                config.gap_ns
+                if left.split != right.split and boundary_policy != CROSS_SPLIT_POLICY
+                else 0
+            )
             if right.start_ns - left.end_ns < min_gap:
                 raise ValueError(
                     f"{recording}: overlap or insufficient split gap: "
@@ -189,12 +233,15 @@ def validate_manifest_payload(
     return config, dict(grouped), clips
 
 
-def _read_manifest(path: Path) -> tuple[ClipConfig, dict[str, list[FrozenClip]], dict[str, str]]:
+def _read_manifest(
+    path: Path,
+) -> tuple[ClipConfig, dict[str, list[FrozenClip]], dict[str, str], str]:
     try:
         raw = path.read_bytes()
         payload = json.loads(raw)
         config, grouped, _ = validate_manifest_payload(payload)
-        return config, grouped, manifest_metadata(raw, payload)
+        boundary_policy = payload["config"].get("boundary_policy", "clip")
+        return config, grouped, manifest_metadata(raw, payload), boundary_policy
     except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{path}: invalid frozen clip manifest: {exc}") from exc
 
@@ -253,13 +300,13 @@ def validate_frozen_clip_eligibility(
     candidates: np.ndarray,
     lanes: Mapping[str, np.ndarray],
     config: ClipConfig,
+    boundary_policy: str = "clip",
 ) -> np.ndarray:
     """Return builder-available labels or raise the expected/actual clip drift error."""
     available = candidates[sensor_availability(candidates, lanes, config)["all"]]
+    offset_ns = context_offset_ns(config, boundary_policy)
     for clip in clips:
-        reviewed = available[
-            (available >= clip.start_ns + config.effective_context_ns) & (available < clip.end_ns)
-        ]
+        reviewed = available[(available >= clip.start_ns + offset_ns) & (available < clip.end_ns)]
         if len(reviewed) != clip.n_eligible:
             raise ValueError(
                 f"{clip.clip_id}: expected {clip.n_eligible} eligible labels from frozen "
@@ -304,10 +351,10 @@ def add_frozen_clips(
     gt_topic: str,
     rules_ns: Mapping[str, tuple[str, int]],
 ) -> None:
-    """Store reviewed cuts and only link labels whose context fits inside their clip."""
+    """Store reviewed cuts and link labels using the manifest boundary policy."""
     if gt_topic not in RELATIVE_GT_TOPICS:
         raise ValueError("the frozen clip manifest requires relative Leica labels")
-    config, grouped, metadata = _read_manifest(path)
+    config, grouped, metadata, boundary_policy = _read_manifest(path)
     if missing := set(sequences) - grouped.keys():
         raise ValueError(f"{path}: no frozen clips for {', '.join(sorted(missing))}")
     lookback = max(
@@ -318,18 +365,25 @@ def add_frozen_clips(
         (duration for mode, duration in rules_ns.values() if mode in {"after", "any"}),
         default=0,
     )
+    if boundary_policy == CROSS_SPLIT_POLICY:
+        lookback = lookahead = 0
+    offset_ns = context_offset_ns(config, boundary_policy)
     conn.executescript(_SCHEMA)
+    meta_rows = [("clip_manifest", path.name), *metadata.items()]
+    if boundary_policy == CROSS_SPLIT_POLICY:
+        meta_rows.append(("clip_boundary_policy", boundary_policy))
     conn.executemany(
         "INSERT INTO build_meta (key, value) VALUES (?, ?)",
-        [("clip_manifest", path.name), *metadata.items()],
+        meta_rows,
     )
     for sequence in sequences:
         candidates, lanes = _label_lanes(conn, sequence)
-        available = validate_frozen_clip_eligibility(grouped[sequence], candidates, lanes, config)
+        available = validate_frozen_clip_eligibility(
+            grouped[sequence], candidates, lanes, config, boundary_policy
+        )
         for clip in grouped[sequence]:
             reviewed = available[
-                (available >= clip.start_ns + config.effective_context_ns)
-                & (available < clip.end_ns)
+                (available >= clip.start_ns + offset_ns) & (available < clip.end_ns)
             ]
             conn.execute(
                 "INSERT INTO clips VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

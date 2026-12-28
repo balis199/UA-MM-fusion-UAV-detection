@@ -9,10 +9,11 @@ from pathlib import Path
 from thesis.mmaud.clip_paths import CANONICAL_CLIP_MANIFEST, clip_index_path, default_clip_index
 from thesis.mmaud.index import build_index
 from thesis.mmaud.manifest_identity import verify_manifest_identity
-from thesis.paths import MMAUD_DATA_DIR, REPO_ROOT
+from thesis.paths import MMAUD_AUDIO_DATA_DIR, REPO_ROOT
 
 _ROOT_TYPES = {
     "model": (str,),
+    "head": (str,),
     "transform": (str,),
     "epochs": (int,),
     "batch_size": (int,),
@@ -20,6 +21,11 @@ _ROOT_TYPES = {
     "device": (str,),
     "seed": (int,),
     "lr": (int, float),
+    "weight_decay": (int, float),
+    "beta1": (int, float),
+    "beta2": (int, float),
+    "eps": (int, float),
+    "amsgrad": (bool,),
     "run_dir": (str,),
     "progress": (bool,),
     "dataset": (dict,),
@@ -31,6 +37,7 @@ _DATASET_TYPES = {
     "build_if_missing": (bool,),
     "window_mode": (str,),
     "matched_windows": (bool,),
+    "use_fdti_offsets": (bool,),
 }
 
 
@@ -78,9 +85,20 @@ def read_audio_config(path: Path) -> dict:
         raise ValueError("seed must be nonnegative")
     if "lr" in config and (not math.isfinite(config["lr"]) or config["lr"] <= 0):
         raise ValueError("lr must be positive and finite")
+    if "weight_decay" in config and (
+        not math.isfinite(config["weight_decay"]) or config["weight_decay"] < 0
+    ):
+        raise ValueError("weight_decay must be nonnegative and finite")
+    for key in ("beta1", "beta2"):
+        if key in config and (not math.isfinite(config[key]) or not 0 <= config[key] < 1):
+            raise ValueError(f"{key} must be finite and in [0, 1)")
+    if "eps" in config and (not math.isfinite(config["eps"]) or config["eps"] <= 0):
+        raise ValueError("eps must be positive and finite")
     for key in ("model", "transform", "device", "run_dir"):
         if key in config and not config[key]:
             raise ValueError(f"{key} must be a nonempty string")
+    if "head" in config and config["head"] not in {"point", "gaussian"}:
+        raise ValueError('head must be "point" or "gaussian"')
 
     if "dataset" in config:
         dataset = _check_object(config["dataset"], _DATASET_TYPES, "dataset")
@@ -98,9 +116,15 @@ def read_audio_config(path: Path) -> dict:
     return config
 
 
+def read_build_meta(index_path: Path) -> dict[str, str]:
+    uri = Path(index_path).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
+        return dict(conn.execute("SELECT key, value FROM build_meta"))
+
+
 def prepare_audio_index(settings: dict) -> Path:
     """Return the configured index, building it only when explicitly allowed and missing."""
-    data_root = Path(settings.get("data_root", MMAUD_DATA_DIR))
+    data_root = Path(settings.get("data_root", MMAUD_AUDIO_DATA_DIR))
     clip_manifest = settings.get("clip_manifest")
     manifest_path = Path(clip_manifest) if clip_manifest is not None else CANONICAL_CLIP_MANIFEST
     if "index_path" in settings:
@@ -111,13 +135,11 @@ def prepare_audio_index(settings: dict) -> Path:
         index_path = default_clip_index(data_root)
 
     if index_path.exists():
-        raw = manifest_path.read_bytes()
         try:
-            uri = index_path.resolve().as_uri() + "?mode=ro"
-            with closing(sqlite3.connect(uri, uri=True)) as conn:
-                metadata = dict(conn.execute("SELECT key, value FROM build_meta"))
+            metadata = read_build_meta(index_path)
         except sqlite3.Error as exc:
             raise ValueError(f"{index_path}: cannot verify clip manifest: {exc}") from exc
+        raw = manifest_path.read_bytes()
         try:
             verify_manifest_identity(raw, metadata)
         except ValueError as exc:

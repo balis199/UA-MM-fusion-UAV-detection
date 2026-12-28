@@ -12,6 +12,12 @@ Run commands from the repo root. Install [uv](https://docs.astral.sh/uv/) and ru
 
 Set `MMAUD_DATA_DIR` before starting Python if your data is elsewhere. The default is `D:\MMAUD` when it exists, otherwise `data/MMAUD/`. On Slurm the batch script defaults to `/scratch-shared/$USER/MMAUD`.
 
+### Work on audio without the external drive
+
+Keep the derived WAVs and `audio.parquet` files under `data/MMAUD/derived/<sequence>/` and the matching SQLite indexes under `data/MMAUD/indexes/`. These folders are gitignored. Audio training and inspection prefer the local derived audio when `MMAUD_DATA_DIR` is unset. Raw and multimodal tools keep using the normal MMAUD root.
+
+With the audio and matching indexes in place, skip extraction and indexing below and start at step 3. To build an index for a new split, use the full derived extraction and write the result into the local `data/MMAUD/indexes/` folder with `sqlite_index.py --clip-manifest PATH --db PATH`. The audio copy alone does not include the camera and LiDAR inputs used to validate the frozen split. If you re-extract on the external drive, refresh the local WAVs, `audio.parquet` files, and matching indexes together.
+
 ## MMAUD: extract, index, train
 
 1. **Extract from complete local bags.** Run this for each V1 recording used for training: `Avata`, `M300`, `Mavic2`, `Mavic3`, and `Pham4`. Omit `--start` and `--duration` for training data. MP3 bag audio requires `ffmpeg` on `PATH`.

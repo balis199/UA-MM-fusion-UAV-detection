@@ -10,13 +10,15 @@ previewed, and additional recordings are marked as not indexed.
 Creation offers recording groups V1, V2/V3, ALL, or a Custom multiselect of
 individual recordings. Notebook authoring plans any group; the SQLite trainer
 index remains V1-only.
-Three planning strategies exist on the Create form: **Short clips** (the default
+Four planning strategies exist on the Create form: **Short clips** (the default
 short-clip planner, where clip length and JSON clip overrides apply),
 **Sections** (fixed per-split section counts that apply to every recording size,
-with no forced 1/1/1 fallback for short recordings), and **Sectioned short
-clips** (sections are planned per split first, then each section is cut into
-fixed-length short clips that inherit the section's split and never cross a
-section boundary; section counts and clip length both apply).
+with no forced 1/1/1 fallback for short recordings), **Sectioned short clips**
+(sections are planned per split first, then each section is cut into fixed-length
+short clips that inherit the section's split and never cross a section boundary;
+section counts and clip length both apply), and **FDTI-50 repeats** (50
+equal-count repeats per recording, contiguous 70/15/15 train/val/test within
+each repeat, and audio windows allowed to cross split boundaries).
 Uses `thesis.mmaud.clip_authoring.create_assignment` / `preview_assignment`.
 Preview, download and save are available only after the V1 builder preflight
 passes. Nothing is written to disk and no database is built here; freezing an
@@ -132,12 +134,16 @@ def _(ShortClipConfig, hashlib, json):
         overrides = json.loads(values["overrides_json"] or "{}")
         if not isinstance(overrides, dict):
             raise ValueError("clip overrides must be a JSON object")
-        config = ShortClipConfig(
-            split_fractions={
+        if values.get("strategy") == "fdti_50_repeats":
+            split_fractions = {"train": 0.70, "val": 0.15, "test": 0.15}
+        else:
+            split_fractions = {
                 "train": values["train_pct"] / 100.0,
                 "val": values["val_pct"] / 100.0,
                 "test": values["test_pct"] / 100.0,
-            },
+            }
+        config = ShortClipConfig(
+            split_fractions=split_fractions,
             clip_length_s=float(values["clip_length_s"]),
             clip_overrides=overrides,
             min_gap_s=float(values["min_gap_s"]),
@@ -234,6 +240,17 @@ def _(
                             "draft",
                             f"sectioned short-clip plan, {len(recordings)} recording(s)",
                         )
+                    elif strategy == "fdti_50_repeats":
+                        manifest = create_assignment(
+                            config,
+                            recordings,
+                            data_root=data_root,
+                            fdti_repeats=True,
+                        )
+                        kind, source = (
+                            "draft",
+                            f"FDTI-50 repeats plan, {len(recordings)} recording(s)",
+                        )
                     else:
                         manifest = create_assignment(config, recordings, data_root=data_root)
                         kind, source = "draft", f"form settings, {len(recordings)} recording(s)"
@@ -322,27 +339,153 @@ def _(DISTRIBUTED_SECTIONS, RECORDING_GROUPS, V1_SEQUENCES, mo, saved_options):
             r"""
             **New assignment settings** (V1 defaults pre-filled)
 
-            Planning strategy: {strategy}
+            **Planning**
 
-            Section counts per split, applied to every recording size (Sections and Sectioned short clips only; no forced 1/1/1 fallback for short recordings): train {train_sections} / val {val_sections} / test {test_sections}
+            **Planning strategy**
 
-            Sectioned short clips plans the sections per split first, then cuts each section into fixed-length short clips that inherit the section's split label and never cross a section boundary.
+            Choose one rule. Short clips cuts fixed-length clips using the split fractions and optional JSON overrides. Sections creates the requested per-split sections without short-clip subdivision. Sectioned short clips cuts fixed-length clips inside each section, preserving its split and boundaries. FDTI-50 repeats creates 50 equal-count repeats per recording, with contiguous 70/15/15 train/val/test splits within each repeat and audio windows allowed to cross split boundaries.
 
-            Recording group: {group} (notebook authoring plans any group; the SQLite trainer index stays V1-only)
+            {strategy}
 
-            Recordings (used only when the group is Custom; presets plan the whole group): {recordings}
+            **Recordings**
 
-            Split fractions (%): train {train_pct} / val {val_pct} / test {test_pct}
+            **Recording group**
 
-            Clip length (s) applies to both short modes; JSON clip overrides apply to plain Short clips only: {clip_length_s} - min unlike-split gap (s): {min_gap_s} - context lookback (s): {context_s}
+            Choose a preset to plan all its recordings, or Custom to use the selection below. Notebook authoring supports every group; the SQLite trainer index remains V1-only.
 
-            RGB max age (ms): {rgb_max_age_ms} - audio window (ms): {audio_window_ms} - min audio channels: {min_audio_channels} - audio max packet gap (s): {audio_max_gap_s} {audio_gap_off}
+            {group}
 
-            LiDAR max age (ms): {lidar_max_age_ms} - min LiDAR sensors: {min_lidar_sensors}
+            **Custom recordings**
 
-            Hard GT outage: step factor {gt_gap_factor} - floor (s) {gt_gap_min_s}
+            Select one or more recordings. Used only when Recording group is Custom; ignored for preset groups.
 
-            Clip overrides (JSON, plain Short clips only, `clip_id` -> `"train"`/`"val"`/`"test"`/`"drop"`): {overrides_json}
+            {recordings}
+
+            **Section counts**
+
+            **Train sections**
+
+            Number of training sections per recording. Used only by Sections and Sectioned short clips. Short recordings are not forced to a 1/1/1 fallback.
+
+            {train_sections}
+
+            **Validation sections**
+
+            Number of validation sections per recording. Used only by Sections and Sectioned short clips.
+
+            {val_sections}
+
+            **Test sections**
+
+            Number of test sections per recording. Used only by Sections and Sectioned short clips.
+
+            {test_sections}
+
+            **Split fractions**
+
+            **Train split (%)**
+
+            Training percentage used only by Short clips, Sections, and Sectioned short clips. The three values must total 100. FDTI-50 repeats always uses 70%.
+
+            {train_pct}
+
+            **Validation split (%)**
+
+            Validation percentage used only by Short clips, Sections, and Sectioned short clips. The three values must total 100. FDTI-50 repeats always uses 15%.
+
+            {val_pct}
+
+            **Test split (%)**
+
+            Test percentage used only by Short clips, Sections, and Sectioned short clips. The three values must total 100. FDTI-50 repeats always uses 15%.
+
+            {test_pct}
+
+            **Clip timing**
+
+            **Clip length (seconds)**
+
+            Target duration for fixed-length clips. Used only by Short clips and Sectioned short clips.
+
+            {clip_length_s}
+
+            **Minimum unlike-split gap (seconds)**
+
+            Minimum unassigned time between retained clips with different split labels. Used only by Short clips, Sections, and Sectioned short clips.
+
+            {min_gap_s}
+
+            **Context lookback (seconds)**
+
+            Required lookback inside a clip before a ground-truth moment can be eligible. Used only by Short clips, Sections, and Sectioned short clips.
+
+            {context_s}
+
+            **Sensor eligibility**
+
+            **RGB maximum frame age (ms)**
+
+            Maximum age of the most recent RGB frame required at each eligible moment.
+
+            {rgb_max_age_ms}
+
+            **Audio window (ms)**
+
+            Lookback window for audio packets at each eligible moment. FDTI-50 repeats allows this window to cross split boundaries.
+
+            {audio_window_ms}
+
+            **Minimum audio channels**
+
+            Number of the four audio channels that must contain packets in the window; 0 disables the audio requirement.
+
+            {min_audio_channels}
+
+            **Maximum audio packet gap (seconds)**
+
+            Largest tolerated packet gap within the audio window.
+
+            {audio_max_gap_s}
+
+            **Disable audio packet-gap limit**
+
+            Set the maximum packet gap to None while retaining the audio window and channel requirement.
+
+            {audio_gap_off}
+
+            **LiDAR maximum cloud age (ms)**
+
+            Maximum age of the most recent LiDAR cloud required at each eligible moment.
+
+            {lidar_max_age_ms}
+
+            **Minimum LiDAR sensors**
+
+            Number of the two LiDAR sensors that must meet the age limit; 0 disables the LiDAR requirement.
+
+            {min_lidar_sensors}
+
+            **GT outages**
+
+            **Hard GT outage step factor**
+
+            A Leica gap is a hard outage when it exceeds this multiple of the median positive GT step.
+
+            {gt_gap_factor}
+
+            **Hard GT outage floor (seconds)**
+
+            Minimum outage threshold. The effective threshold is the larger of this floor and the factor-based threshold.
+
+            {gt_gap_min_s}
+
+            **Overrides**
+
+            **Clip overrides (JSON)**
+
+            Optional object mapping a Short clips `clip_id` to `train`, `val`, `test`, or `drop`. Used only by Short clips.
+
+            {overrides_json}
             """
         )
         .batch(
@@ -351,14 +494,15 @@ def _(DISTRIBUTED_SECTIONS, RECORDING_GROUPS, V1_SEQUENCES, mo, saved_options):
                     "Short clips": "short_clips",
                     "Sections": "sections",
                     "Sectioned short clips": "sectioned_short_clips",
+                    "FDTI-50 repeats": "fdti_50_repeats",
                 },
                 value="Short clips",
-                inline=True,
+                inline=False,
             ),
             group=mo.ui.radio(
                 options=["V1", "V2/V3", "ALL", "Custom"],
                 value="V1",
-                inline=True,
+                inline=False,
             ),
             train_sections=mo.ui.number(1, 12, value=DISTRIBUTED_SECTIONS["train"], step=1),
             val_sections=mo.ui.number(1, 12, value=DISTRIBUTED_SECTIONS["val"], step=1),
@@ -378,7 +522,7 @@ def _(DISTRIBUTED_SECTIONS, RECORDING_GROUPS, V1_SEQUENCES, mo, saved_options):
             audio_window_ms=mo.ui.number(1, 10000, value=1000, step=100),
             min_audio_channels=mo.ui.number(0, 4, value=4, step=1),
             audio_max_gap_s=mo.ui.number(0, 60, value=1.0, step=0.1),
-            audio_gap_off=mo.ui.checkbox(value=False, label="off (None)"),
+            audio_gap_off=mo.ui.checkbox(value=False, label="Disable audio packet-gap limit"),
             lidar_max_age_ms=mo.ui.number(0, 10000, value=100, step=10),
             min_lidar_sensors=mo.ui.number(0, 2, value=1, step=1),
             gt_gap_factor=mo.ui.number(1.1, 20, value=3.0, step=0.1),
